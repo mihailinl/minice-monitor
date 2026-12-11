@@ -6,11 +6,11 @@ use super::desktop::Index;
 use super::gpu::{self, Card, Reading};
 use super::mem::{self, Memory, Zram};
 use super::net::{self, Counters, Kind, Today};
-use super::procs::{Counts, Table};
+use super::procs::{Counts, Detail, Table};
 use super::{Root, text};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone)]
@@ -55,7 +55,8 @@ pub struct Snapshot {
     pub zram: Option<Zram>,
     pub gpu: Option<GpuSnap>,
     pub net: NetSnap,
-    pub counts: Counts,
+    /// Process and thread counts, when processes were sampled this tick.
+    pub counts: Option<Counts>,
     pub load: [f32; 3],
     pub uptime_s: u64,
     /// Apps, only when processes were sampled this tick.
@@ -83,6 +84,31 @@ pub struct Sampler {
     pub index: Arc<Index>,
     self_prev: Option<u64>,
     clk_tck: f64,
+    last_table: Option<Instant>,
+}
+
+/// What the visible view needs from the process table, set by the UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Demand {
+    /// No process list on screen.
+    None,
+    /// Only the top processes by CPU and memory: every second tick, light reads.
+    Top,
+    /// The full table: every tick, disk and GPU too.
+    All,
+}
+
+impl Demand {
+    pub fn to_u8(self) -> u8 {
+        self as u8
+    }
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Demand::Top,
+            2 => Demand::All,
+            _ => Demand::None,
+        }
+    }
 }
 
 impl Sampler {
@@ -111,11 +137,12 @@ impl Sampler {
             today_file,
             index,
             self_prev: None,
+            last_table: None,
             clk_tck: if clk > 0 { clk as f64 } else { 100.0 },
         }
     }
 
-    pub fn sample(&mut self, with_procs: bool) -> Snapshot {
+    pub fn sample(&mut self, demand: Demand) -> Snapshot {
         let now = Instant::now();
         let elapsed = self.last.map(|l| now.duration_since(l).as_secs_f64()).unwrap_or(1.0).max(1e-3);
         self.last = Some(now);
@@ -158,11 +185,19 @@ impl Sampler {
         let uptime_s = cpu::parse_uptime(&text::read(&self.root.proc("uptime")).unwrap_or_default());
         let net = self.sample_net(elapsed, uptime_s);
 
-        let (apps, counts) = if with_procs {
-            let (procs, counts) = self.table.sample(elapsed, self.cpus.len());
-            (Some(Arc::new(apps::group(procs, &self.index))), counts)
-        } else {
-            (None, Counts::default())
+        let detail = match demand {
+            Demand::All => Some(Detail::Full),
+            Demand::Top if self.seq % 2 == 1 || self.last_table.is_none() => Some(Detail::Light),
+            _ => None,
+        };
+        let (apps, counts) = match detail {
+            Some(detail) => {
+                let since = self.last_table.map(|l| now.duration_since(l).as_secs_f64()).unwrap_or(1.0);
+                self.last_table = Some(now);
+                let (procs, counts) = self.table.sample(since, self.cpus.len(), detail);
+                (Some(Arc::new(apps::group(procs, &self.index))), Some(counts))
+            }
+            None => (None, None),
         };
 
         Snapshot {
@@ -243,13 +278,14 @@ pub fn local_day(secs_ago: i64) -> String {
 }
 
 /// Runs the sampler on its own thread, once per `period`, aligned to the
-/// period so ticks do not drift. `want_procs` is read before every tick: the
-/// process table (the costly part) is sampled only while it is shown.
+/// period so ticks do not drift. `demand` ([`Demand`] as u8) is read before
+/// every tick: the process table (the costly part) is sampled only as much
+/// as the visible view needs.
 /// Stops when `sink` returns false.
 pub fn spawn(
     mut sampler: Sampler,
     period: Duration,
-    want_procs: Arc<AtomicBool>,
+    demand: Arc<AtomicU8>,
     mut sink: impl FnMut(Snapshot) -> bool + Send + 'static,
 ) -> std::thread::JoinHandle<()> {
     std::thread::Builder::new()
@@ -261,7 +297,7 @@ pub fn spawn(
             let start = Instant::now();
             let mut n: u32 = 0;
             loop {
-                let snap = sampler.sample(want_procs.load(Ordering::Relaxed));
+                let snap = sampler.sample(Demand::from_u8(demand.load(Ordering::Relaxed)));
                 if !sink(snap) {
                     return;
                 }
@@ -301,7 +337,7 @@ mod tests {
         let t = fixture();
         let state = t.dir.join("state/net-today");
         let mut s = Sampler::new(t.root(), Arc::new(Index::default()), Some(state.clone()));
-        let a = s.sample(false);
+        let a = s.sample(Demand::None);
         assert_eq!(&*a.cpu.model, "Ryzen 9 9950X3D");
         assert!(a.gpu.is_none(), "no DRM cards: GPU card hidden");
         assert!(a.apps.is_none());
@@ -311,7 +347,7 @@ mod tests {
 
         t.file("proc/stat", "cpu 200 0 0 1000 0 0 0 0\ncpu0 150 0 0 450 0 0 0 0\ncpu1 50 0 0 550 0 0 0 0\n")
             .file("proc/net/dev", "h\nh\n  eth0: 3000 0 0 0 0 0 0 0 500 0 0 0 0 0 0 0\n");
-        let b = s.sample(false);
+        let b = s.sample(Demand::None);
         assert!((b.cpu.total - 0.5).abs() < 1e-6);
         assert_eq!(b.cpu.threads, vec![1.0, 0.0]);
         assert_eq!(b.cpu.groups.len(), 1);

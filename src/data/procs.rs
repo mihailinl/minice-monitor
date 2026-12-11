@@ -8,7 +8,9 @@
 
 use super::{Root, text};
 use std::collections::HashMap;
-use std::os::unix::fs::MetadataExt;
+use std::fs::File;
+use std::os::unix::fs::{FileExt, MetadataExt};
+use std::path::Path;
 use std::sync::Arc;
 
 pub const FD_RESCAN_TICKS: u64 = 8;
@@ -145,13 +147,32 @@ pub struct Process {
     pub vram: u64,
 }
 
-struct Prev {
+/// What the table keeps per process between ticks. The `/proc` files read
+/// every tick stay open and are re-read from offset 0, which costs one
+/// syscall instead of three; a read fails once the process is gone, so a
+/// reused pid can never be mistaken for the old process.
+struct Entry {
     start: u64,
+    kthread: bool,
+    stat: Option<File>,
+    statm: Option<File>,
+    io: Option<File>,
     cpu_ticks: u64,
-    io: Option<u64>,
+    io_bytes: Option<u64>,
     gpu_ns: Option<u64>,
     fixed: Arc<Fixed>,
     drm_fds: Vec<u32>,
+    /// Tick of the next descriptor rescan for DRM devices.
+    next_fd_scan: u64,
+    age: u64,
+}
+
+/// How much of each process to read. `Light` is for views that show only
+/// CPU and memory: it skips disk counters and GPU descriptors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Detail {
+    Light,
+    Full,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -163,120 +184,255 @@ pub struct Counts {
 /// Keeps the previous sample of every process to turn counters into rates.
 pub struct Table {
     root: Root,
-    prev: HashMap<u32, Prev>,
+    entries: HashMap<u32, Entry>,
     tick: u64,
     page: u64,
     clk_tck: f64,
-    buf: String,
+    buf: Vec<u8>,
+    sbuf: String,
+}
+
+/// Kernel threads are not shown; their stat is re-checked this rarely, just to
+/// notice a pid that was freed and reused by a user process.
+const KTHREAD_RECHECK_TICKS: u64 = 16;
+
+fn open(path: &Path) -> Option<File> {
+    File::open(path).ok()
+}
+
+/// Reads an open `/proc` file from the start into `buf` (as text).
+fn reread<'a>(f: &File, buf: &'a mut Vec<u8>) -> Option<&'a str> {
+    buf.clear();
+    let mut off = 0u64;
+    loop {
+        if buf.capacity() - buf.len() < 512 {
+            buf.reserve(4096);
+        }
+        let len = buf.len();
+        let spare = buf.capacity() - len;
+        buf.resize(len + spare, 0);
+        match f.read_at(&mut buf[len..], off) {
+            Ok(0) => {
+                buf.truncate(len);
+                break;
+            }
+            Ok(n) => {
+                buf.truncate(len + n);
+                off += n as u64;
+                // /proc single-record files return everything in one read when
+                // the buffer is large enough; skip the extra read for EOF.
+                if n < spare {
+                    break;
+                }
+            }
+            Err(_) => {
+                buf.truncate(len);
+                return None;
+            }
+        }
+    }
+    std::str::from_utf8(buf).ok()
 }
 
 impl Table {
     pub fn new(root: Root) -> Self {
         // SAFETY: sysconf has no preconditions.
         let (page, clk) = unsafe { (libc::sysconf(libc::_SC_PAGESIZE), libc::sysconf(libc::_SC_CLK_TCK)) };
+        raise_fd_limit();
         Table {
             root,
-            prev: HashMap::new(),
+            entries: HashMap::new(),
             tick: 0,
             page: if page > 0 { page as u64 } else { 4096 },
             clk_tck: if clk > 0 { clk as f64 } else { 100.0 },
-            buf: String::new(),
+            buf: Vec::with_capacity(4096),
+            sbuf: String::new(),
         }
     }
 
     /// One sample. `elapsed` is the wall time since the previous one;
     /// `threads_total` the logical CPU count (to scale CPU to the machine).
-    pub fn sample(&mut self, elapsed: f64, threads_total: usize) -> (Vec<Process>, Counts) {
+    pub fn sample(&mut self, elapsed: f64, threads_total: usize, detail: Detail) -> (Vec<Process>, Counts) {
         self.tick += 1;
-        let first = self.prev.is_empty();
-        let mut out = Vec::with_capacity(self.prev.len().max(256));
+        let first = self.entries.is_empty();
+        let mut out = Vec::with_capacity(self.entries.len().max(256));
         let mut counts = Counts::default();
-        let mut seen: HashMap<u32, Prev> = HashMap::with_capacity(self.prev.len().max(256));
         let Ok(rd) = std::fs::read_dir(&self.root.proc_dir) else { return (out, counts) };
+        let mut old = std::mem::take(&mut self.entries);
+        let mut next: HashMap<u32, Entry> = HashMap::with_capacity(old.len().max(256));
         let cpu_scale = 1.0 / (elapsed.max(1e-3) * self.clk_tck * threads_total.max(1) as f64);
+        let per_sec = 1.0 / elapsed.max(1e-3);
         for e in rd.flatten() {
             let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
-            let dir = e.path();
-            if !text::read_into(&dir.join("stat"), &mut self.buf) {
+            let mut prev = old.remove(&pid);
+            if let Some(p) = &prev {
+                if p.kthread && (pid as u64 + self.tick) % KTHREAD_RECHECK_TICKS != 0 {
+                    next.insert(pid, prev.take().unwrap());
+                    continue;
+                }
+            }
+            // Re-read the open stat; on failure the old process is gone.
+            let mut st = None;
+            if let Some(p) = &prev {
+                st = p.stat.as_ref().and_then(|f| reread(f, &mut self.buf)).and_then(parse_stat_line);
+                if st.is_none() {
+                    prev = None;
+                }
+            }
+            let dir = self.root.proc_dir.join(pid.to_string());
+            let mut stat_file = match &prev {
+                Some(_) => None,
+                None => {
+                    let f = open(&dir.join("stat"));
+                    st = f.as_ref().and_then(|f| reread(f, &mut self.buf)).and_then(parse_stat_line);
+                    f
+                }
+            };
+            let Some(st) = st else { continue };
+            let kthread = st.flags & PF_KTHREAD != 0;
+            if prev.as_ref().is_some_and(|p| p.start != st.start) {
+                stat_file = prev.take().and_then(|p| p.stat);
+            }
+            if kthread {
+                let stat = prev.and_then(|p| p.stat).or(stat_file);
+                next.insert(pid, Entry::kernel(st.start, stat));
                 continue;
             }
-            let Some(st) = parse_stat_line(&self.buf) else { continue };
-            if st.flags & PF_KTHREAD != 0 || st.state == 'Z' {
+            if st.state == 'Z' {
                 continue;
             }
             counts.processes += 1;
             counts.threads += st.threads;
-            let old = self.prev.remove(&pid).filter(|p| p.start == st.start);
-            let fixed = match &old {
-                Some(p) => p.fixed.clone(),
-                None => Arc::new(read_fixed(&dir, &mut self.buf)),
+            let mut entry = match prev {
+                Some(p) => p,
+                None => Entry {
+                    start: st.start,
+                    kthread: false,
+                    stat: stat_file,
+                    statm: open(&dir.join("statm")),
+                    io: open(&dir.join("io")),
+                    cpu_ticks: st.cpu_ticks,
+                    io_bytes: None,
+                    gpu_ns: None,
+                    fixed: Arc::new(read_fixed(&dir, &mut self.sbuf)),
+                    drm_fds: Vec::new(),
+                    next_fd_scan: self.tick,
+                    age: 0,
+                },
             };
-            let mem = if text::read_into(&dir.join("statm"), &mut self.buf) {
-                parse_statm_private(&self.buf).unwrap_or(st.rss_pages) * self.page
+            let fresh = entry.age == 0;
+            let mem = entry
+                .statm
+                .as_ref()
+                .and_then(|f| reread(f, &mut self.buf))
+                .and_then(parse_statm_private)
+                .unwrap_or(st.rss_pages)
+                * self.page;
+            let full = detail == Detail::Full;
+            let io = if full { entry.io.as_ref().and_then(|f| reread(f, &mut self.buf)).and_then(parse_io) } else { None };
+            if full && entry.io.is_some() && io.is_none() {
+                entry.io = None; // not ours to read; do not retry every tick
+            }
+            if full && self.tick >= entry.next_fd_scan {
+                entry.drm_fds = scan_drm_fds(&dir);
+                // Apps open the GPU at start-up: look again soon, then rarely.
+                let wait = match entry.age {
+                    0 => 2,
+                    1..=9 => 10,
+                    _ => FD_RESCAN_TICKS * 8,
+                } + (pid as u64 % FD_RESCAN_TICKS);
+                entry.next_fd_scan = self.tick + wait;
+            }
+            let (gpu_ns, vram) = if full { read_gpu(&dir, &entry.drm_fds, &mut self.buf) } else { (None, 0) };
+            let cpu = if !fresh {
+                st.cpu_ticks.saturating_sub(entry.cpu_ticks) as f64 * cpu_scale
+            } else if first {
+                0.0
             } else {
-                st.rss_pages * self.page
-            };
-            let io = if text::read_into(&dir.join("io"), &mut self.buf) { parse_io(&self.buf) } else { None };
-            let rescan = old.is_none() || (pid as u64 + self.tick) % FD_RESCAN_TICKS == 0;
-            let drm_fds = match (&old, rescan) {
-                (Some(p), false) => p.drm_fds.clone(),
-                _ => scan_drm_fds(&dir),
-            };
-            let (gpu_ns, vram) = self.read_gpu(&dir, &drm_fds);
-            let cpu = match &old {
-                Some(p) => (st.cpu_ticks.saturating_sub(p.cpu_ticks) as f64 * cpu_scale) as f32,
-                None if first => 0.0,
                 // Born since the last tick: all its time is within this interval.
-                None => (st.cpu_ticks as f64 * cpu_scale).min(1.0) as f32,
+                (st.cpu_ticks as f64 * cpu_scale).min(1.0)
             };
             let rate = |now: Option<u64>, before: Option<u64>| match (now, before) {
-                (Some(n), Some(b)) => n.saturating_sub(b) as f64 / elapsed.max(1e-3),
+                (Some(n), Some(b)) if !fresh => n.saturating_sub(b) as f64 * per_sec,
                 _ => 0.0,
             };
-            let disk_bps = rate(io, old.as_ref().and_then(|p| p.io)) as f32;
-            let gpu = (rate(gpu_ns, old.as_ref().and_then(|p| p.gpu_ns)) / 1e9).min(1.0) as f32;
+            let disk_bps = rate(io, entry.io_bytes) as f32;
+            let gpu = (rate(gpu_ns, entry.gpu_ns) / 1e9).min(1.0) as f32;
+            entry.cpu_ticks = st.cpu_ticks;
+            entry.io_bytes = io;
+            entry.gpu_ns = gpu_ns;
+            entry.age += 1;
             out.push(Process {
                 pid,
                 ppid: st.ppid,
                 comm: st.comm,
                 start: st.start,
                 threads: st.threads,
-                fixed: fixed.clone(),
-                cpu: cpu.clamp(0.0, 1.0),
+                fixed: entry.fixed.clone(),
+                cpu: (cpu as f32).clamp(0.0, 1.0),
                 mem,
                 disk_bps,
                 gpu,
                 vram,
             });
-            seen.insert(pid, Prev { start: st.start, cpu_ticks: st.cpu_ticks, io, gpu_ns, fixed, drm_fds });
+            next.insert(pid, entry);
         }
-        self.prev = seen;
+        self.entries = next;
         (out, counts)
-    }
-
-    fn read_gpu(&mut self, dir: &std::path::Path, fds: &[u32]) -> (Option<u64>, u64) {
-        if fds.is_empty() {
-            return (None, 0);
-        }
-        let mut clients: Vec<DrmClient> = Vec::new();
-        for fd in fds {
-            if !text::read_into(&dir.join(format!("fdinfo/{fd}")), &mut self.buf) {
-                continue;
-            }
-            if let Some(c) = parse_drm_fdinfo(&self.buf) {
-                if !clients.iter().any(|o| o.id == c.id && o.pdev == c.pdev) {
-                    clients.push(c);
-                }
-            }
-        }
-        if clients.is_empty() {
-            return (None, 0);
-        }
-        (Some(clients.iter().map(|c| c.engine_ns).sum()), clients.iter().map(|c| c.vram).sum())
     }
 }
 
-fn read_fixed(dir: &std::path::Path, buf: &mut String) -> Fixed {
+impl Entry {
+    fn kernel(start: u64, stat: Option<File>) -> Entry {
+        Entry {
+            start,
+            kthread: true,
+            stat,
+            statm: None,
+            io: None,
+            cpu_ticks: 0,
+            io_bytes: None,
+            gpu_ns: None,
+            fixed: Arc::default(),
+            drm_fds: Vec::new(),
+            next_fd_scan: u64::MAX,
+            age: 0,
+        }
+    }
+}
+
+/// Up to three files stay open per process; lift the soft limit to the hard one.
+fn raise_fd_limit() {
+    // SAFETY: getrlimit/setrlimit write into and read from a local struct.
+    unsafe {
+        let mut r: libc::rlimit = std::mem::zeroed();
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut r) == 0 && r.rlim_cur < r.rlim_max {
+            r.rlim_cur = r.rlim_max.min(65536);
+            libc::setrlimit(libc::RLIMIT_NOFILE, &r);
+        }
+    }
+}
+
+fn read_gpu(dir: &Path, fds: &[u32], buf: &mut Vec<u8>) -> (Option<u64>, u64) {
+    if fds.is_empty() {
+        return (None, 0);
+    }
+    let mut clients: Vec<DrmClient> = Vec::new();
+    for fd in fds {
+        let Some(f) = open(&dir.join(format!("fdinfo/{fd}"))) else { continue };
+        if let Some(c) = reread(&f, buf).and_then(parse_drm_fdinfo) {
+            if !clients.iter().any(|o| o.id == c.id && o.pdev == c.pdev) {
+                clients.push(c);
+            }
+        }
+    }
+    if clients.is_empty() {
+        return (None, 0);
+    }
+    (Some(clients.iter().map(|c| c.engine_ns).sum()), clients.iter().map(|c| c.vram).sum())
+}
+
+fn read_fixed(dir: &Path, buf: &mut String) -> Fixed {
     let cmdline = std::fs::read(dir.join("cmdline")).map(|b| parse_cmdline(&b)).unwrap_or_default();
     let exe = std::fs::read_link(dir.join("exe"))
         .ok()
@@ -345,7 +501,7 @@ drm-resident-vram:\t2 MiB\ndrm-engine-gfx:\t1000 ns\ndrm-engine-compute:\t500 ns
             .file("proc/self/stat", "ignored")
             .file("proc/stat", "cpu 0 0 0 0\n");
         let mut table = Table::new(t.root());
-        let (p, c) = table.sample(1.0, 4);
+        let (p, c) = table.sample(1.0, 4, Detail::Full);
         assert_eq!(c, Counts { processes: 1, threads: 3 }, "kernel threads are not counted");
         assert_eq!(p.len(), 1);
         assert_eq!(p[0].cpu, 0.0, "no rate on the first sample");
@@ -356,13 +512,18 @@ drm-resident-vram:\t2 MiB\ndrm-engine-gfx:\t1000 ns\ndrm-engine-compute:\t500 ns
         let ticks = 100 + 2 * table.clk_tck as u64;
         t.file("proc/10/stat", &stat(10, "app", 1, 0, ticks, 500))
             .file("proc/10/io", "read_bytes: 1000\nwrite_bytes: 1000\n");
-        let (p, _) = table.sample(1.0, 4);
+        let (p, _) = table.sample(1.0, 4, Detail::Full);
         assert!((p[0].cpu - 0.5).abs() < 1e-4, "cpu {}", p[0].cpu);
         assert_eq!(p[0].disk_bps, 2000.0);
+        // A light tick skips disk counters; the next full tick has no rate yet.
+        let (p, _) = table.sample(1.0, 4, Detail::Light);
+        assert_eq!(p[0].disk_bps, 0.0);
+        let (p, _) = table.sample(1.0, 4, Detail::Full);
+        assert_eq!(p[0].disk_bps, 0.0);
 
         // Same pid, new process (different start time): no bogus delta.
         t.file("proc/10/stat", &stat(10, "other", 1, 0, 1, 777));
-        let (p, _) = table.sample(1.0, 4);
+        let (p, _) = table.sample(1.0, 4, Detail::Full);
         assert_eq!(p[0].comm, "other");
         assert!(p[0].cpu < 0.01);
         assert_eq!(p[0].disk_bps, 0.0);
