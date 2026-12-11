@@ -23,9 +23,11 @@
 - Stop: `tools/vplasma.sh stop monitor`.
 
 ## Open items (round 2, coordinator 2026-12-11)
-1. [ ] Cost: focused ≤3 %, background ≤0.5 %. Baseline (tiny-skia): Overview focused ~19 %, bg 0.8–1.4 %.
-   Try wgpu first; else find why a partial repaint costs a full one. Do not edit minice-glass.
-2. [ ] Single instance: second launch raises the window and switches tab.
+1. [~] Cost: focused ≤3 %, background ≤0.5 %. Baseline (tiny-skia): Overview focused ~19 %, bg 0.8–1.4 %.
+   Found: vendored iced_tiny_skia treats uncached geometry as changed every frame (REQUESTS.md round 2) -> full repaint.
+   Done here: caches for grid/bars/card edge, 12.5 fps glides, slower bg table. With the kit fix simulated
+   (~/buildfs/tmp/mm-diag copy): Overview 5.4 % focused / 0.56 % bg. wgpu: 3.4 % / 0.36 % but 96 MB, washed alpha.
+2. [x] Single instance (D-Bus org.minice.Monitor, 67d4c9a): second launch raises the window and switches tab.
 3. [ ] Stock dark Breeze check; End task button clipped at the top — align with search field.
 4. [ ] Public README (screenshots) + install.sh / uninstall.sh (~/.local).
 

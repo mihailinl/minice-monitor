@@ -57,9 +57,12 @@ pub fn end_button<'a>(t: &Tokens, enabled: bool) -> Element<'a, Msg> {
     let alpha = if enabled { 1.0 } else { 0.4 };
     let fg = Color { a: text_c.a * alpha, ..text_c };
     let b = button(
-        row![parts::icon(glyphs::END, 16.0, 1.7, fg), text("End task").size(14).font(fonts::MEDIUM).color(fg)]
-            .spacing(8)
-            .align_y(Alignment::Center),
+        container(
+            row![parts::icon(glyphs::END, 16.0, 1.7, fg), text("End task").size(14).font(fonts::MEDIUM).color(fg)]
+                .spacing(8)
+                .align_y(Alignment::Center),
+        )
+        .center_y(34),
     )
     .height(34)
     .padding([0, 14])
