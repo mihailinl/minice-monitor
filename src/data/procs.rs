@@ -1,0 +1,370 @@
+//! Per-process CPU, memory, disk and GPU from `/proc/<pid>/`.
+//!
+//! Cheap per tick: `stat`, `statm`, `io`, and the fdinfo of the few file
+//! descriptors already known to be DRM. Things that do not change (command
+//! line, cgroup, owner) are read once per process. The list of a process's
+//! descriptors is rescanned for DRM devices only every [`FD_RESCAN_TICKS`]
+//! ticks, staggered by pid, so the cost is spread out.
+
+use super::{Root, text};
+use std::collections::HashMap;
+use std::os::unix::fs::MetadataExt;
+use std::sync::Arc;
+
+pub const FD_RESCAN_TICKS: u64 = 8;
+const PF_KTHREAD: u64 = 0x0020_0000;
+
+/// The fields of `/proc/<pid>/stat` the monitor uses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatLine {
+    pub pid: u32,
+    pub comm: String,
+    pub state: char,
+    pub ppid: u32,
+    pub flags: u64,
+    /// utime + stime, in clock ticks.
+    pub cpu_ticks: u64,
+    pub threads: u32,
+    pub start: u64,
+    pub rss_pages: u64,
+}
+
+pub fn parse_stat_line(s: &str) -> Option<StatLine> {
+    let open = s.find('(')?;
+    let close = s.rfind(')')?;
+    let pid = s[..open].trim().parse().ok()?;
+    let comm = s[open + 1..close].to_string();
+    let f: Vec<&str> = s[close + 1..].split_whitespace().collect();
+    let n = |i: usize| -> Option<u64> { f.get(i)?.parse().ok() };
+    Some(StatLine {
+        pid,
+        comm,
+        state: f.first()?.chars().next()?,
+        ppid: n(1)? as u32,
+        flags: n(6)?,
+        cpu_ticks: n(11)? + n(12)?,
+        threads: n(17)? as u32,
+        start: n(19)?,
+        rss_pages: n(21)?,
+    })
+}
+
+/// Private resident memory in pages: resident minus file-backed/shared.
+pub fn parse_statm_private(s: &str) -> Option<u64> {
+    let mut f = s.split_whitespace().skip(1);
+    let resident: u64 = f.next()?.parse().ok()?;
+    let shared: u64 = f.next()?.parse().ok()?;
+    Some(resident.saturating_sub(shared))
+}
+
+/// Bytes that reached or came from storage.
+pub fn parse_io(s: &str) -> Option<u64> {
+    Some(text::field_u64(s, "read_bytes")? + text::field_u64(s, "write_bytes")?)
+}
+
+/// One DRM client seen through a descriptor's fdinfo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DrmClient {
+    pub pdev: String,
+    pub id: u64,
+    /// Sum of all `drm-engine-*` busy time, ns.
+    pub engine_ns: u64,
+    pub vram: u64,
+}
+
+pub fn parse_drm_fdinfo(s: &str) -> Option<DrmClient> {
+    if !s.contains("drm-driver:") {
+        return None;
+    }
+    let id = text::field_u64(s, "drm-client-id")?;
+    let pdev = s
+        .lines()
+        .find_map(|l| l.strip_prefix("drm-pdev:"))
+        .map(|v| v.trim().to_string())
+        .unwrap_or_default();
+    let mut engine_ns = 0;
+    let mut vram = 0;
+    for line in s.lines() {
+        if let Some(rest) = line.strip_prefix("drm-engine-") {
+            if let Some((name, v)) = rest.split_once(':') {
+                // `drm-engine-capacity-*` is a count of engines, not time.
+                if !name.starts_with("capacity") {
+                    engine_ns += v.split_whitespace().next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+                }
+            }
+        } else if let Some(v) = line.strip_prefix("drm-resident-vram:") {
+            let mut w = v.split_whitespace();
+            let n: u64 = w.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+            vram += n * match w.next() {
+                Some("KiB") => 1024,
+                Some("MiB") => 1 << 20,
+                Some("GiB") => 1 << 30,
+                _ => 1,
+            };
+        }
+    }
+    Some(DrmClient { pdev, id, engine_ns, vram })
+}
+
+/// What does not change during a process's life (or rarely, and we do not care).
+#[derive(Debug, Default)]
+pub struct Fixed {
+    pub cmdline: Vec<String>,
+    /// File name of the executable (`/proc/<pid>/exe`), when readable.
+    pub exe: Option<String>,
+    /// cgroup v2 path, e.g. `/user.slice/.../app.slice/app-org.kde.konsole-1234.scope`.
+    pub cgroup: String,
+    pub uid: u32,
+    /// Last component of the working directory, read when first seen.
+    pub cwd: Option<String>,
+}
+
+pub fn parse_cgroup(s: &str) -> String {
+    s.lines().find_map(|l| l.strip_prefix("0::")).unwrap_or("").trim().to_string()
+}
+
+pub fn parse_cmdline(raw: &[u8]) -> Vec<String> {
+    raw.split(|b| *b == 0).filter(|a| !a.is_empty()).take(16).map(|a| String::from_utf8_lossy(a).into_owned()).collect()
+}
+
+#[derive(Debug, Clone)]
+pub struct Process {
+    pub pid: u32,
+    pub ppid: u32,
+    pub comm: String,
+    pub start: u64,
+    pub threads: u32,
+    pub fixed: Arc<Fixed>,
+    /// Share of the whole machine (all threads), 0–1.
+    pub cpu: f32,
+    /// Private resident bytes.
+    pub mem: u64,
+    pub disk_bps: f32,
+    /// Share of one GPU's engine time, 0–1.
+    pub gpu: f32,
+    pub vram: u64,
+}
+
+struct Prev {
+    start: u64,
+    cpu_ticks: u64,
+    io: Option<u64>,
+    gpu_ns: Option<u64>,
+    fixed: Arc<Fixed>,
+    drm_fds: Vec<u32>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub processes: u32,
+    pub threads: u32,
+}
+
+/// Keeps the previous sample of every process to turn counters into rates.
+pub struct Table {
+    root: Root,
+    prev: HashMap<u32, Prev>,
+    tick: u64,
+    page: u64,
+    clk_tck: f64,
+    buf: String,
+}
+
+impl Table {
+    pub fn new(root: Root) -> Self {
+        // SAFETY: sysconf has no preconditions.
+        let (page, clk) = unsafe { (libc::sysconf(libc::_SC_PAGESIZE), libc::sysconf(libc::_SC_CLK_TCK)) };
+        Table {
+            root,
+            prev: HashMap::new(),
+            tick: 0,
+            page: if page > 0 { page as u64 } else { 4096 },
+            clk_tck: if clk > 0 { clk as f64 } else { 100.0 },
+            buf: String::new(),
+        }
+    }
+
+    /// One sample. `elapsed` is the wall time since the previous one;
+    /// `threads_total` the logical CPU count (to scale CPU to the machine).
+    pub fn sample(&mut self, elapsed: f64, threads_total: usize) -> (Vec<Process>, Counts) {
+        self.tick += 1;
+        let first = self.prev.is_empty();
+        let mut out = Vec::with_capacity(self.prev.len().max(256));
+        let mut counts = Counts::default();
+        let mut seen: HashMap<u32, Prev> = HashMap::with_capacity(self.prev.len().max(256));
+        let Ok(rd) = std::fs::read_dir(&self.root.proc_dir) else { return (out, counts) };
+        let cpu_scale = 1.0 / (elapsed.max(1e-3) * self.clk_tck * threads_total.max(1) as f64);
+        for e in rd.flatten() {
+            let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
+            let dir = e.path();
+            if !text::read_into(&dir.join("stat"), &mut self.buf) {
+                continue;
+            }
+            let Some(st) = parse_stat_line(&self.buf) else { continue };
+            if st.flags & PF_KTHREAD != 0 || st.state == 'Z' {
+                continue;
+            }
+            counts.processes += 1;
+            counts.threads += st.threads;
+            let old = self.prev.remove(&pid).filter(|p| p.start == st.start);
+            let fixed = match &old {
+                Some(p) => p.fixed.clone(),
+                None => Arc::new(read_fixed(&dir, &mut self.buf)),
+            };
+            let mem = if text::read_into(&dir.join("statm"), &mut self.buf) {
+                parse_statm_private(&self.buf).unwrap_or(st.rss_pages) * self.page
+            } else {
+                st.rss_pages * self.page
+            };
+            let io = if text::read_into(&dir.join("io"), &mut self.buf) { parse_io(&self.buf) } else { None };
+            let rescan = old.is_none() || (pid as u64 + self.tick) % FD_RESCAN_TICKS == 0;
+            let drm_fds = match (&old, rescan) {
+                (Some(p), false) => p.drm_fds.clone(),
+                _ => scan_drm_fds(&dir),
+            };
+            let (gpu_ns, vram) = self.read_gpu(&dir, &drm_fds);
+            let cpu = match &old {
+                Some(p) => (st.cpu_ticks.saturating_sub(p.cpu_ticks) as f64 * cpu_scale) as f32,
+                None if first => 0.0,
+                // Born since the last tick: all its time is within this interval.
+                None => (st.cpu_ticks as f64 * cpu_scale).min(1.0) as f32,
+            };
+            let rate = |now: Option<u64>, before: Option<u64>| match (now, before) {
+                (Some(n), Some(b)) => n.saturating_sub(b) as f64 / elapsed.max(1e-3),
+                _ => 0.0,
+            };
+            let disk_bps = rate(io, old.as_ref().and_then(|p| p.io)) as f32;
+            let gpu = (rate(gpu_ns, old.as_ref().and_then(|p| p.gpu_ns)) / 1e9).min(1.0) as f32;
+            out.push(Process {
+                pid,
+                ppid: st.ppid,
+                comm: st.comm,
+                start: st.start,
+                threads: st.threads,
+                fixed: fixed.clone(),
+                cpu: cpu.clamp(0.0, 1.0),
+                mem,
+                disk_bps,
+                gpu,
+                vram,
+            });
+            seen.insert(pid, Prev { start: st.start, cpu_ticks: st.cpu_ticks, io, gpu_ns, fixed, drm_fds });
+        }
+        self.prev = seen;
+        (out, counts)
+    }
+
+    fn read_gpu(&mut self, dir: &std::path::Path, fds: &[u32]) -> (Option<u64>, u64) {
+        if fds.is_empty() {
+            return (None, 0);
+        }
+        let mut clients: Vec<DrmClient> = Vec::new();
+        for fd in fds {
+            if !text::read_into(&dir.join(format!("fdinfo/{fd}")), &mut self.buf) {
+                continue;
+            }
+            if let Some(c) = parse_drm_fdinfo(&self.buf) {
+                if !clients.iter().any(|o| o.id == c.id && o.pdev == c.pdev) {
+                    clients.push(c);
+                }
+            }
+        }
+        if clients.is_empty() {
+            return (None, 0);
+        }
+        (Some(clients.iter().map(|c| c.engine_ns).sum()), clients.iter().map(|c| c.vram).sum())
+    }
+}
+
+fn read_fixed(dir: &std::path::Path, buf: &mut String) -> Fixed {
+    let cmdline = std::fs::read(dir.join("cmdline")).map(|b| parse_cmdline(&b)).unwrap_or_default();
+    let exe = std::fs::read_link(dir.join("exe"))
+        .ok()
+        .and_then(|p| p.file_name().map(|f| f.to_string_lossy().trim_end_matches(" (deleted)").to_string()));
+    let cgroup = if text::read_into(&dir.join("cgroup"), buf) { parse_cgroup(buf) } else { String::new() };
+    let uid = std::fs::metadata(dir).map(|m| m.uid()).unwrap_or(u32::MAX);
+    let cwd = std::fs::read_link(dir.join("cwd")).ok().and_then(|p| p.file_name().map(|f| f.to_string_lossy().into_owned()));
+    Fixed { cmdline, exe, cgroup, uid, cwd }
+}
+
+/// Descriptors that point at a DRM device node.
+fn scan_drm_fds(dir: &std::path::Path) -> Vec<u32> {
+    let Ok(rd) = std::fs::read_dir(dir.join("fd")) else { return Vec::new() };
+    rd.flatten()
+        .filter(|e| std::fs::read_link(e.path()).is_ok_and(|t| t.starts_with("/dev/dri/")))
+        .filter_map(|e| e.file_name().to_str()?.parse().ok())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::fixture::Tree;
+
+    fn stat(pid: u32, comm: &str, ppid: u32, flags: u64, ticks: u64, start: u64) -> String {
+        format!(
+            "{pid} ({comm}) S {ppid} {pid} {pid} 0 -1 {flags} 10 0 0 0 {ticks} 0 0 0 20 0 3 0 {start} 1000 250 0 0 0\n"
+        )
+    }
+
+    #[test]
+    fn stat_line_with_tricky_comm() {
+        let s = stat(42, "Web (Content) 2", 1, 0, 120, 9999);
+        let l = parse_stat_line(&s).unwrap();
+        assert_eq!(l.comm, "Web (Content) 2");
+        assert_eq!((l.pid, l.ppid, l.cpu_ticks, l.threads, l.start, l.rss_pages), (42, 1, 120, 3, 9999, 250));
+        assert_eq!(parse_stat_line("garbage"), None);
+    }
+
+    #[test]
+    fn statm_io_cgroup_cmdline() {
+        assert_eq!(parse_statm_private("5000 1200 300 10 0 900 0\n"), Some(900));
+        assert_eq!(parse_io("rchar: 9\nwchar: 9\nread_bytes: 4096\nwrite_bytes: 8192\ncancelled_write_bytes: 0\n"), Some(12288));
+        assert_eq!(parse_cgroup("0::/user.slice/app.slice/app-x.scope\n"), "/user.slice/app.slice/app-x.scope");
+        assert_eq!(parse_cmdline(b"/usr/bin/cargo\0build\0--release\0"), vec!["/usr/bin/cargo", "build", "--release"]);
+    }
+
+    #[test]
+    fn drm_fdinfo_sums_engines_skips_capacity() {
+        let s = "pos:\t0\nflags:\t02100002\ndrm-driver:\tamdgpu\ndrm-client-id:\t7904\ndrm-pdev:\t0000:03:00.0\n\
+drm-resident-vram:\t2 MiB\ndrm-engine-gfx:\t1000 ns\ndrm-engine-compute:\t500 ns\ndrm-engine-capacity-gfx:\t2\n";
+        let c = parse_drm_fdinfo(s).unwrap();
+        assert_eq!(c, DrmClient { pdev: "0000:03:00.0".into(), id: 7904, engine_ns: 1500, vram: 2 << 20 });
+        assert_eq!(parse_drm_fdinfo("pos:\t0\nflags:\t0\n"), None);
+    }
+
+    #[test]
+    fn table_turns_counters_into_rates() {
+        let t = Tree::new("procs");
+        t.file("proc/10/stat", &stat(10, "app", 1, 0, 100, 500))
+            .file("proc/10/statm", "100 50 10 0 0 0 0\n")
+            .file("proc/10/io", "read_bytes: 0\nwrite_bytes: 0\n")
+            .file("proc/10/cgroup", "0::/user.slice/app.slice/app-a.scope\n")
+            .file("proc/10/cmdline", "app\0--x\0")
+            .file("proc/2/stat", &stat(2, "kthreadd", 0, PF_KTHREAD, 0, 1))
+            .file("proc/self/stat", "ignored")
+            .file("proc/stat", "cpu 0 0 0 0\n");
+        let mut table = Table::new(t.root());
+        let (p, c) = table.sample(1.0, 4);
+        assert_eq!(c, Counts { processes: 1, threads: 3 }, "kernel threads are not counted");
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].cpu, 0.0, "no rate on the first sample");
+        assert_eq!(p[0].mem, 40 * table.page);
+        assert_eq!(p[0].fixed.cmdline, vec!["app", "--x"]);
+
+        // One second later: 2 cores' worth of ticks on a 4-thread machine = 50 %.
+        let ticks = 100 + 2 * table.clk_tck as u64;
+        t.file("proc/10/stat", &stat(10, "app", 1, 0, ticks, 500))
+            .file("proc/10/io", "read_bytes: 1000\nwrite_bytes: 1000\n");
+        let (p, _) = table.sample(1.0, 4);
+        assert!((p[0].cpu - 0.5).abs() < 1e-4, "cpu {}", p[0].cpu);
+        assert_eq!(p[0].disk_bps, 2000.0);
+
+        // Same pid, new process (different start time): no bogus delta.
+        t.file("proc/10/stat", &stat(10, "other", 1, 0, 1, 777));
+        let (p, _) = table.sample(1.0, 4);
+        assert_eq!(p[0].comm, "other");
+        assert!(p[0].cpu < 0.01);
+        assert_eq!(p[0].disk_bps, 0.0);
+    }
+}

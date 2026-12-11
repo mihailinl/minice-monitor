@@ -1,0 +1,329 @@
+//! One sample of the whole system per tick, taken on a worker thread.
+
+use super::apps::{self, App};
+use super::cpu::{self, Group};
+use super::desktop::Index;
+use super::gpu::{self, Card, Reading};
+use super::mem::{self, Memory, Zram};
+use super::net::{self, Counters, Kind, Today};
+use super::procs::{Counts, Table};
+use super::{Root, text};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone)]
+pub struct CpuSnap {
+    pub model: Arc<str>,
+    pub total: f32,
+    /// Load of each logical CPU by index, 0–1.
+    pub threads: Vec<f32>,
+    pub groups: Arc<Vec<Group>>,
+    pub clock_ghz: Option<f32>,
+    pub temp_c: Option<f32>,
+}
+
+impl CpuSnap {
+    pub fn group_avg(&self, g: &Group) -> f32 {
+        let (sum, n) = g.threads().fold((0.0, 0), |(s, n), t| (s + self.threads.get(t).copied().unwrap_or(0.0), n + 1));
+        if n == 0 { 0.0 } else { sum / n as f32 }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct GpuSnap {
+    pub name: Arc<str>,
+    pub reading: Reading,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NetSnap {
+    pub kind: Option<Kind>,
+    pub rx_bps: f64,
+    pub tx_bps: f64,
+    pub today: Counters,
+}
+
+#[derive(Debug, Clone)]
+pub struct Snapshot {
+    pub seq: u64,
+    pub cpu: CpuSnap,
+    pub mem: Memory,
+    /// "32 GB DDR5"
+    pub ram_label: Arc<str>,
+    pub zram: Option<Zram>,
+    pub gpu: Option<GpuSnap>,
+    pub net: NetSnap,
+    pub counts: Counts,
+    pub load: [f32; 3],
+    pub uptime_s: u64,
+    /// Apps, only when processes were sampled this tick.
+    pub apps: Option<Arc<Vec<App>>>,
+    /// The monitor's own CPU use (all its threads), share of one core.
+    pub self_cpu: f32,
+}
+
+pub struct Sampler {
+    root: Root,
+    seq: u64,
+    last: Option<Instant>,
+    prev_stat: Option<cpu::Stat>,
+    model: Arc<str>,
+    groups: Arc<Vec<Group>>,
+    cpus: Vec<usize>,
+    temp: Option<PathBuf>,
+    cards: Vec<Card>,
+    ram_label: Option<Arc<str>>,
+    ram_kind: Option<&'static str>,
+    prev_net: Option<Counters>,
+    today: Option<Today>,
+    today_file: Option<PathBuf>,
+    table: Table,
+    pub index: Arc<Index>,
+    self_prev: Option<u64>,
+    clk_tck: f64,
+}
+
+impl Sampler {
+    pub fn new(root: Root, index: Arc<Index>, today_file: Option<PathBuf>) -> Self {
+        let stat = cpu::parse_stat(&text::read(&root.proc("stat")).unwrap_or_default());
+        let cpus: Vec<usize> = stat.threads.iter().map(|(i, _)| *i).collect();
+        let groups = Arc::new(cpu::read_groups(&root, &cpus));
+        let cards = gpu::find_cards(&root, &["/usr/share/hwdata/pci.ids".into(), "/usr/share/misc/pci.ids".into()]);
+        // SAFETY: sysconf has no preconditions.
+        let clk = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+        Sampler {
+            model: cpu::read_model(&root).into(),
+            temp: cpu::find_temp_sensor(&root),
+            ram_kind: mem::read_ram_kind(&root),
+            table: Table::new(root.clone()),
+            root,
+            seq: 0,
+            last: None,
+            prev_stat: Some(stat),
+            groups,
+            cpus,
+            cards,
+            ram_label: None,
+            prev_net: None,
+            today: None,
+            today_file,
+            index,
+            self_prev: None,
+            clk_tck: if clk > 0 { clk as f64 } else { 100.0 },
+        }
+    }
+
+    pub fn sample(&mut self, with_procs: bool) -> Snapshot {
+        let now = Instant::now();
+        let elapsed = self.last.map(|l| now.duration_since(l).as_secs_f64()).unwrap_or(1.0).max(1e-3);
+        self.last = Some(now);
+        self.seq += 1;
+
+        let stat = cpu::parse_stat(&text::read(&self.root.proc("stat")).unwrap_or_default());
+        let max_cpu = stat.threads.iter().map(|(i, _)| *i + 1).max().unwrap_or(0);
+        let mut threads = vec![0.0; max_cpu];
+        let mut total = 0.0;
+        if let Some(prev) = &self.prev_stat {
+            total = stat.all.usage_since(&prev.all);
+            for (i, t) in &stat.threads {
+                if let Some((_, p)) = prev.threads.iter().find(|(j, _)| j == i) {
+                    threads[*i] = t.usage_since(p);
+                }
+            }
+        }
+        self.prev_stat = Some(stat);
+
+        let memory = mem::parse_meminfo(&text::read(&self.root.proc("meminfo")).unwrap_or_default());
+        let ram_label = self
+            .ram_label
+            .get_or_insert_with(|| {
+                let gb = mem::installed_gb(memory.total);
+                match self.ram_kind {
+                    Some(k) => format!("{gb} GB {k}").into(),
+                    None => format!("{gb} GB").into(),
+                }
+            })
+            .clone();
+
+        let gpu = self
+            .cards
+            .iter()
+            .map(|c| (c, gpu::read(c)))
+            .filter(|(_, r)| r.is_useful())
+            .max_by_key(|(_, r)| r.vram_total.unwrap_or(0))
+            .map(|(c, r)| GpuSnap { name: c.name.as_str().into(), reading: r });
+
+        let uptime_s = cpu::parse_uptime(&text::read(&self.root.proc("uptime")).unwrap_or_default());
+        let net = self.sample_net(elapsed, uptime_s);
+
+        let (apps, counts) = if with_procs {
+            let (procs, counts) = self.table.sample(elapsed, self.cpus.len());
+            (Some(Arc::new(apps::group(procs, &self.index))), counts)
+        } else {
+            (None, Counts::default())
+        };
+
+        Snapshot {
+            seq: self.seq,
+            cpu: CpuSnap {
+                model: self.model.clone(),
+                total,
+                threads,
+                groups: self.groups.clone(),
+                clock_ghz: cpu::read_clock_ghz(&self.root, &self.cpus),
+                temp_c: self.temp.as_deref().and_then(cpu::read_millidegrees),
+            },
+            mem: memory,
+            ram_label,
+            zram: mem::read_zram(&self.root),
+            gpu,
+            net,
+            counts,
+            load: cpu::parse_loadavg(&text::read(&self.root.proc("loadavg")).unwrap_or_default()),
+            uptime_s,
+            apps,
+            self_cpu: self.self_cpu(elapsed),
+        }
+    }
+
+    fn sample_net(&mut self, elapsed: f64, uptime_s: u64) -> NetSnap {
+        let ifaces = net::parse_dev(&text::read(&self.root.proc("net/dev")).unwrap_or_default());
+        let (now, kind) = net::physical_total(&self.root, &ifaces);
+        let (rx_bps, tx_bps) = match self.prev_net {
+            Some(p) => (
+                now.rx.saturating_sub(p.rx) as f64 / elapsed,
+                now.tx.saturating_sub(p.tx) as f64 / elapsed,
+            ),
+            None => (0.0, 0.0),
+        };
+        self.prev_net = Some(now);
+        let day = local_day(0);
+        if self.today.as_ref().is_none_or(|t| t.day != day) {
+            let saved = self.today_file.as_ref().and_then(|f| text::read(f)).and_then(|s| Today::parse(&s));
+            let booted_today = local_day(uptime_s as i64) == day;
+            let t = Today::resolve(saved.clone(), &day, &net::boot_id(&self.root), booted_today, now);
+            if Some(&t) != saved.as_ref() {
+                if let Some(f) = &self.today_file {
+                    if let Some(dir) = f.parent() {
+                        let _ = std::fs::create_dir_all(dir);
+                    }
+                    let _ = std::fs::write(f, t.serialize());
+                }
+            }
+            self.today = Some(t);
+        }
+        let today = self.today.as_ref().map(|t| t.totals(now)).unwrap_or_default();
+        NetSnap { kind, rx_bps, tx_bps, today }
+    }
+
+    fn self_cpu(&mut self, elapsed: f64) -> f32 {
+        let ticks = text::read("/proc/self/stat".as_ref())
+            .and_then(|s| super::procs::parse_stat_line(&s))
+            .map(|l| l.cpu_ticks);
+        let out = match (ticks, self.self_prev) {
+            (Some(n), Some(p)) => (n.saturating_sub(p) as f64 / self.clk_tck / elapsed) as f32,
+            _ => 0.0,
+        };
+        self.self_prev = ticks;
+        out
+    }
+}
+
+/// Local calendar day `secs_ago` seconds ago, as `YYYY-MM-DD`.
+pub fn local_day(secs_ago: i64) -> String {
+    // SAFETY: time/localtime_r write only into the provided struct.
+    unsafe {
+        let t: libc::time_t = libc::time(std::ptr::null_mut()) - secs_ago as libc::time_t;
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&t, &mut tm);
+        format!("{:04}-{:02}-{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday)
+    }
+}
+
+/// Runs the sampler on its own thread, once per `period`, aligned to the
+/// period so ticks do not drift. `want_procs` is read before every tick: the
+/// process table (the costly part) is sampled only while it is shown.
+/// Stops when `sink` returns false.
+pub fn spawn(
+    mut sampler: Sampler,
+    period: Duration,
+    want_procs: Arc<AtomicBool>,
+    mut sink: impl FnMut(Snapshot) -> bool + Send + 'static,
+) -> std::thread::JoinHandle<()> {
+    std::thread::Builder::new()
+        .name("sampler".into())
+        .spawn(move || {
+            // Low priority: the monitor must not compete with what it watches.
+            // SAFETY: setpriority on the calling thread only.
+            unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 5) };
+            let start = Instant::now();
+            let mut n: u32 = 0;
+            loop {
+                let snap = sampler.sample(want_procs.load(Ordering::Relaxed));
+                if !sink(snap) {
+                    return;
+                }
+                n += 1;
+                let next = start + period * n;
+                let now = Instant::now();
+                if next > now {
+                    std::thread::sleep(next - now);
+                } else {
+                    // Fell behind (suspend, heavy load): resync instead of bursting.
+                    n = (now.duration_since(start).as_secs_f64() / period.as_secs_f64()).ceil() as u32;
+                }
+            }
+        })
+        .expect("spawn sampler thread")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::fixture::Tree;
+
+    fn fixture() -> Tree {
+        let t = Tree::new("sampler");
+        t.file("proc/stat", "cpu 100 0 0 900 0 0 0 0\ncpu0 50 0 0 450 0 0 0 0\ncpu1 50 0 0 450 0 0 0 0\n")
+            .file("proc/meminfo", "MemTotal: 32000000 kB\nMemFree: 16000000 kB\n")
+            .file("proc/uptime", "100.0 100.0\n")
+            .file("proc/loadavg", "1.0 2.0 3.0 1/2 3\n")
+            .file("proc/cpuinfo", "model name\t: AMD Ryzen 9 9950X3D 16-Core Processor\n")
+            .file("proc/net/dev", "h\nh\n  eth0: 1000 0 0 0 0 0 0 0 500 0 0 0 0 0 0 0\n")
+            .file("sys/class/net/eth0/device/x", "");
+        t
+    }
+
+    #[test]
+    fn two_ticks_give_rates_without_gpu_or_procs() {
+        let t = fixture();
+        let state = t.dir.join("state/net-today");
+        let mut s = Sampler::new(t.root(), Arc::new(Index::default()), Some(state.clone()));
+        let a = s.sample(false);
+        assert_eq!(&*a.cpu.model, "Ryzen 9 9950X3D");
+        assert!(a.gpu.is_none(), "no DRM cards: GPU card hidden");
+        assert!(a.apps.is_none());
+        assert_eq!(&*a.ram_label, "32 GB");
+        assert_eq!(a.net.today, Counters { rx: 1000, tx: 500 }, "booted 100 s ago, so today counts from zero");
+        assert!(state.exists());
+
+        t.file("proc/stat", "cpu 200 0 0 1000 0 0 0 0\ncpu0 150 0 0 450 0 0 0 0\ncpu1 50 0 0 550 0 0 0 0\n")
+            .file("proc/net/dev", "h\nh\n  eth0: 3000 0 0 0 0 0 0 0 500 0 0 0 0 0 0 0\n");
+        let b = s.sample(false);
+        assert!((b.cpu.total - 0.5).abs() < 1e-6);
+        assert_eq!(b.cpu.threads, vec![1.0, 0.0]);
+        assert_eq!(b.cpu.groups.len(), 1);
+        assert!((b.cpu.group_avg(&b.cpu.groups[0]) - 0.5).abs() < 1e-6);
+        assert!(b.net.rx_bps > 0.0);
+        assert_eq!(b.load, [1.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn local_day_shape() {
+        let d = local_day(0);
+        assert_eq!(d.len(), 10);
+        assert_eq!(&d[4..5], "-");
+    }
+}
