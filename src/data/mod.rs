@@ -14,7 +14,7 @@ pub mod procs;
 pub mod sampler;
 mod text;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Where the kernel's pseudo file systems are mounted.
 #[derive(Debug, Clone)]
@@ -29,7 +29,8 @@ impl Root {
     }
 
     /// A fixture tree with `proc/` and `sys/` inside `dir`.
-    pub fn at(dir: &Path) -> Self {
+    #[cfg(test)]
+    pub fn at(dir: &std::path::Path) -> Self {
         Root { proc_dir: dir.join("proc"), sys_dir: dir.join("sys") }
     }
 
@@ -45,7 +46,7 @@ impl Root {
 #[cfg(test)]
 pub(crate) mod fixture {
     //! A throw-away directory tree for tests.
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     pub struct Tree {
         pub dir: PathBuf,
@@ -64,10 +65,6 @@ pub(crate) mod fixture {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, body).unwrap();
             self
-        }
-
-        pub fn path(&self) -> &Path {
-            &self.dir
         }
 
         pub fn root(&self) -> super::Root {

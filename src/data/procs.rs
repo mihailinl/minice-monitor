@@ -71,7 +71,6 @@ pub struct DrmClient {
     pub id: u64,
     /// Sum of all `drm-engine-*` busy time, ns.
     pub engine_ns: u64,
-    pub vram: u64,
 }
 
 pub fn parse_drm_fdinfo(s: &str) -> Option<DrmClient> {
@@ -85,27 +84,16 @@ pub fn parse_drm_fdinfo(s: &str) -> Option<DrmClient> {
         .map(|v| v.trim().to_string())
         .unwrap_or_default();
     let mut engine_ns = 0;
-    let mut vram = 0;
     for line in s.lines() {
-        if let Some(rest) = line.strip_prefix("drm-engine-") {
-            if let Some((name, v)) = rest.split_once(':') {
+        if let Some(rest) = line.strip_prefix("drm-engine-")
+            && let Some((name, v)) = rest.split_once(':') {
                 // `drm-engine-capacity-*` is a count of engines, not time.
                 if !name.starts_with("capacity") {
                     engine_ns += v.split_whitespace().next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
                 }
             }
-        } else if let Some(v) = line.strip_prefix("drm-resident-vram:") {
-            let mut w = v.split_whitespace();
-            let n: u64 = w.next().and_then(|n| n.parse().ok()).unwrap_or(0);
-            vram += n * match w.next() {
-                Some("KiB") => 1024,
-                Some("MiB") => 1 << 20,
-                Some("GiB") => 1 << 30,
-                _ => 1,
-            };
-        }
     }
-    Some(DrmClient { pdev, id, engine_ns, vram })
+    Some(DrmClient { pdev, id, engine_ns })
 }
 
 /// What does not change during a process's life (or rarely, and we do not care).
@@ -141,7 +129,6 @@ pub struct Process {
     pub ppid: u32,
     pub comm: String,
     pub start: u64,
-    pub threads: u32,
     pub fixed: Arc<Fixed>,
     /// Share of the whole machine (all threads), 0–1.
     pub cpu: f32,
@@ -150,7 +137,6 @@ pub struct Process {
     pub disk_bps: f32,
     /// Share of one GPU's engine time, 0–1.
     pub gpu: f32,
-    pub vram: u64,
 }
 
 /// What the table keeps per process between ticks. The `/proc` files read
@@ -271,12 +257,11 @@ impl Table {
         for e in rd.flatten() {
             let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
             let mut prev = old.remove(&pid);
-            if let Some(p) = &prev {
-                if p.kthread && (pid as u64 + self.tick) % KTHREAD_RECHECK_TICKS != 0 {
+            if let Some(p) = &prev
+                && p.kthread && !(pid as u64 + self.tick).is_multiple_of(KTHREAD_RECHECK_TICKS) {
                     next.insert(pid, prev.take().unwrap());
                     continue;
                 }
-            }
             // Re-read the open stat; on failure the old process is gone.
             let mut st = None;
             if let Some(p) = &prev {
@@ -349,7 +334,7 @@ impl Table {
                 } + (pid as u64 % FD_RESCAN_TICKS);
                 entry.next_fd_scan = self.tick + wait;
             }
-            let (gpu_ns, vram) = if full { read_gpu(&dir, &entry.drm_fds, &mut self.buf) } else { (None, 0) };
+            let gpu_ns = if full { read_gpu(&dir, &entry.drm_fds, &mut self.buf) } else { None };
             let cpu = if !fresh {
                 st.cpu_ticks.saturating_sub(entry.cpu_ticks) as f64 * cpu_scale
             } else if first {
@@ -373,13 +358,11 @@ impl Table {
                 ppid: st.ppid,
                 comm: st.comm,
                 start: st.start,
-                threads: st.threads,
                 fixed: entry.fixed.clone(),
                 cpu: (cpu as f32).clamp(0.0, 1.0),
                 mem,
                 disk_bps,
                 gpu,
-                vram,
             });
             next.insert(pid, entry);
         }
@@ -419,23 +402,22 @@ fn raise_fd_limit() {
     }
 }
 
-fn read_gpu(dir: &Path, fds: &[u32], buf: &mut Vec<u8>) -> (Option<u64>, u64) {
+fn read_gpu(dir: &Path, fds: &[u32], buf: &mut Vec<u8>) -> Option<u64> {
     if fds.is_empty() {
-        return (None, 0);
+        return None;
     }
     let mut clients: Vec<DrmClient> = Vec::new();
     for fd in fds {
         let Some(f) = open(&dir.join(format!("fdinfo/{fd}"))) else { continue };
-        if let Some(c) = reread(&f, buf).and_then(parse_drm_fdinfo) {
-            if !clients.iter().any(|o| o.id == c.id && o.pdev == c.pdev) {
+        if let Some(c) = reread(&f, buf).and_then(parse_drm_fdinfo)
+            && !clients.iter().any(|o| o.id == c.id && o.pdev == c.pdev) {
                 clients.push(c);
             }
-        }
     }
     if clients.is_empty() {
-        return (None, 0);
+        return None;
     }
-    (Some(clients.iter().map(|c| c.engine_ns).sum()), clients.iter().map(|c| c.vram).sum())
+    Some(clients.iter().map(|c| c.engine_ns).sum())
 }
 
 fn read_fixed(dir: &Path, buf: &mut String) -> Fixed {
@@ -494,7 +476,7 @@ mod tests {
         let s = "pos:\t0\nflags:\t02100002\ndrm-driver:\tamdgpu\ndrm-client-id:\t7904\ndrm-pdev:\t0000:03:00.0\n\
 drm-resident-vram:\t2 MiB\ndrm-engine-gfx:\t1000 ns\ndrm-engine-compute:\t500 ns\ndrm-engine-capacity-gfx:\t2\n";
         let c = parse_drm_fdinfo(s).unwrap();
-        assert_eq!(c, DrmClient { pdev: "0000:03:00.0".into(), id: 7904, engine_ns: 1500, vram: 2 << 20 });
+        assert_eq!(c, DrmClient { pdev: "0000:03:00.0".into(), id: 7904, engine_ns: 1500 });
         assert_eq!(parse_drm_fdinfo("pos:\t0\nflags:\t0\n"), None);
     }
 

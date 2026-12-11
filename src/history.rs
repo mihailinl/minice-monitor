@@ -19,10 +19,12 @@ impl Series {
         self.buf.push_back(v);
     }
 
+    #[cfg(test)]
     pub fn last(&self) -> Option<f32> {
         self.buf.back().copied()
     }
 
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.buf.len()
     }

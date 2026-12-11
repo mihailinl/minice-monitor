@@ -267,14 +267,13 @@ impl Sampler {
             let saved = self.today_file.as_ref().and_then(|f| text::read(f)).and_then(|s| Today::parse(&s));
             let booted_today = local_day(uptime_s as i64) == day;
             let t = Today::resolve(saved.clone(), &day, &net::boot_id(&self.root), booted_today, now);
-            if Some(&t) != saved.as_ref() {
-                if let Some(f) = &self.today_file {
+            if Some(&t) != saved.as_ref()
+                && let Some(f) = &self.today_file {
                     if let Some(dir) = f.parent() {
                         let _ = std::fs::create_dir_all(dir);
                     }
                     let _ = std::fs::write(f, t.serialize());
                 }
-            }
             self.today = Some(t);
         }
         let today = self.today.as_ref().map(|t| t.totals(now)).unwrap_or_default();

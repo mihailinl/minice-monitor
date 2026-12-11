@@ -22,7 +22,7 @@ pub fn segmented<'a, T: Copy + PartialEq + 'a>(
     let mut r = row![].spacing(2);
     for (value, label) in items.iter().copied() {
         let on_it = value == chosen;
-        let (ink, muted, white14, top, bottom) = (t.ink, t.muted, t.white(0.14), t.white(0.3), t.white(0.14));
+        let (ink, muted, white14, top) = (t.ink, t.muted, t.white(0.14), t.white(0.3));
         let b = button(container(text(label).size(font_size).font(fonts::MEDIUM).color(if on_it { ink } else { muted })).center_y(28))
             .height(28)
             .padding([0.0, pad_x])
@@ -32,7 +32,7 @@ pub fn segmented<'a, T: Copy + PartialEq + 'a>(
                 button::Style {
                     background: if on_it { Some(white14.into()) } else if hover { Some(Color { a: 0.05, ..white14 }.into()) } else { None },
                     text_color: if on_it || hover { ink } else { muted },
-                    border: Border { radius: 999.0.into(), width: if on_it { 0.0 } else { 0.0 }, color: Color::TRANSPARENT },
+                    border: Border { radius: 999.0.into(), ..Default::default() },
                     shadow: if on_it {
                         Shadow { color: Color { a: top.a * 0.5, ..top }, offset: Vector::new(0.0, 0.5), blur_radius: 0.0 }
                     } else {
@@ -41,7 +41,6 @@ pub fn segmented<'a, T: Copy + PartialEq + 'a>(
                     ..Default::default()
                 }
             });
-        let _ = bottom;
         r = r.push(container(b).center_y(28));
     }
     let field = t.field;

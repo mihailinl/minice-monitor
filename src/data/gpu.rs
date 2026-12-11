@@ -239,7 +239,7 @@ mod tests {
         let (ids, amd_path) = (t.dir.join("pci.ids"), t.dir.join("amdgpu.ids"));
         std::fs::write(&ids, IDS.replace("[Radeon RX 9060 XT]", "[Radeon RX 9050 / 9060 XT]")).unwrap();
         std::fs::write(&amd_path, amd).unwrap();
-        assert_eq!(find_cards_with(&t.root(), &[ids.clone()], &amd_path)[0].name, "Radeon RX 9060 XT");
+        assert_eq!(find_cards_with(&t.root(), std::slice::from_ref(&ids), &amd_path)[0].name, "Radeon RX 9060 XT");
         assert_eq!(find_cards_with(&t.root(), &[ids], &t.dir.join("none"))[0].name, "Radeon RX 9050 / 9060 XT");
     }
 

@@ -93,7 +93,9 @@ impl Group {
 /// Builds the core groups for the given logical CPUs from sysfs topology.
 /// CPUs whose cache or topology cannot be read go to the group of L3 size 0.
 pub fn read_groups(root: &Root, cpus: &[usize]) -> Vec<Group> {
-    let mut by_l3: Vec<(u64, Vec<(u32, u32, usize)>)> = Vec::new();
+    // (L3 bytes, [(package, core id, cpu)])
+    type Threads = Vec<(u32, u32, usize)>;
+    let mut by_l3: Vec<(u64, Threads)> = Vec::new();
     for &cpu in cpus {
         let base = format!("devices/system/cpu/cpu{cpu}");
         let l3 = text::read(&root.sys(&format!("{base}/cache/index3/size")))
@@ -107,7 +109,7 @@ pub fn read_groups(root: &Root, cpus: &[usize]) -> Vec<Group> {
         }
     }
     // Larger cache first: the V-Cache die leads, as in the design.
-    by_l3.sort_by(|a, b| b.0.cmp(&a.0));
+    by_l3.sort_by_key(|g| std::cmp::Reverse(g.0));
     let two = by_l3.len() == 2;
     by_l3
         .into_iter()

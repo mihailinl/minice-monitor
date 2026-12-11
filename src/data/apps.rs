@@ -207,13 +207,11 @@ const INTERPRETERS: &[&str] = &["python", "python2", "python3", "node", "perl", 
 pub fn program_name(p: &Process) -> String {
     let base = p.comm.split(['.']).next().unwrap_or(&p.comm);
     let interp = INTERPRETERS.contains(&p.comm.as_str()) || (base.starts_with("python") && base[6..].bytes().all(|b| b.is_ascii_digit()));
-    if interp {
-        if let Some(script) = p.fixed.cmdline.iter().skip(1).find(|a| !a.starts_with('-')) {
-            if let Some(name) = std::path::Path::new(script).file_name() {
+    if interp
+        && let Some(script) = p.fixed.cmdline.iter().skip(1).find(|a| !a.starts_with('-'))
+            && let Some(name) = std::path::Path::new(script).file_name() {
                 return name.to_string_lossy().into_owned();
             }
-        }
-    }
     match &p.fixed.exe {
         Some(exe) if p.comm.len() >= 15 && exe.starts_with(&p.comm) => exe.clone(),
         _ => p.comm.clone(),
@@ -275,12 +273,11 @@ pub fn group(procs: Vec<Process>, index: &Index) -> Vec<App> {
 pub fn chromium_role(cmdline: &[String]) -> Option<String> {
     let arg = |k: &str| cmdline.iter().find_map(|a| a.strip_prefix(k)).filter(|v| !v.is_empty());
     let kind = arg("--type=")?;
-    if kind == "utility" {
-        if let Some(sub) = arg("--utility-sub-type=") {
+    if kind == "utility"
+        && let Some(sub) = arg("--utility-sub-type=") {
             let head = sub.split(".mojom").next().unwrap_or(sub);
             return Some(head.rsplit('.').next().unwrap_or(head).to_string());
         }
-    }
     Some(kind.to_string())
 }
 
@@ -402,13 +399,11 @@ mod tests {
             ppid,
             comm: comm.into(),
             start: pid as u64,
-            threads: 1,
             fixed: Arc::new(Fixed { cgroup: cgroup.into(), cwd: Some(format!("dir{pid}")), ..Default::default() }),
             cpu,
             mem: 1000,
             disk_bps: 0.0,
             gpu: 0.0,
-            vram: 0,
         }
     }
 

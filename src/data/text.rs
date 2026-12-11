@@ -25,11 +25,10 @@ pub fn read_num<T: std::str::FromStr>(path: &Path) -> Option<T> {
 /// `key:   value unit` lines (meminfo, fdinfo). Returns the first number after the key.
 pub fn field_u64(text: &str, key: &str) -> Option<u64> {
     for line in text.lines() {
-        if let Some(rest) = line.strip_prefix(key) {
-            if let Some(rest) = rest.strip_prefix(':') {
+        if let Some(rest) = line.strip_prefix(key)
+            && let Some(rest) = rest.strip_prefix(':') {
                 return rest.split_whitespace().next()?.parse().ok();
             }
-        }
     }
     None
 }

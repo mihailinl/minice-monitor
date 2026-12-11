@@ -63,7 +63,7 @@ fn exec_program(v: &str) -> Option<String> {
     }
     if w == "flatpak" {
         // flatpak run [--opts] app.id ...
-        w = words.filter(|w| !w.starts_with('-') && *w != "run").next()?;
+        w = words.find(|w| !w.starts_with('-') && *w != "run")?;
         return Some(w.to_string());
     }
     Some(Path::new(w).file_name()?.to_string_lossy().into_owned())
@@ -206,11 +206,10 @@ pub fn kde_icon_theme(kdeglobals: &str) -> Option<String> {
         let line = line.trim();
         if line.starts_with('[') {
             in_icons = line == "[Icons]";
-        } else if in_icons {
-            if let Some(v) = line.strip_prefix("Theme=") {
+        } else if in_icons
+            && let Some(v) = line.strip_prefix("Theme=") {
                 return Some(v.trim().to_string());
             }
-        }
     }
     None
 }
