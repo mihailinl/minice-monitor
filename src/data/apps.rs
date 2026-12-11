@@ -220,6 +220,24 @@ pub fn program_name(p: &Process) -> String {
     }
 }
 
+/// The process that stands for an app (its PID, its name): the root with the
+/// most processes under it, the earliest started on a tie. A browser's
+/// crash handler starts first but the browser holds the tree.
+fn leader(procs: &[Process]) -> usize {
+    fn size(n: &Node) -> usize {
+        1 + n.children.iter().map(size).sum::<usize>()
+    }
+    let roots = tree(procs, &|a, b| (a.start, a.pid).cmp(&(b.start, b.pid)));
+    let mut best: Option<(usize, usize)> = None; // (size, index)
+    for r in &roots {
+        let s = size(r);
+        if best.is_none_or(|(bs, _)| s > bs) {
+            best = Some((s, r.index));
+        }
+    }
+    best.map(|(_, i)| i).unwrap_or(0)
+}
+
 /// Groups processes into apps. Order is by key; the caller sorts.
 pub fn group(procs: Vec<Process>, index: &Index) -> Vec<App> {
     let by_pid: HashMap<u32, usize> = procs.iter().enumerate().map(|(i, p)| (p.pid, i)).collect();
@@ -232,8 +250,7 @@ pub fn group(procs: Vec<Process>, index: &Index) -> Vec<App> {
         .into_iter()
         .map(|(key, mut procs)| {
             procs.sort_by_key(|p| (p.start, p.pid));
-            let pids: std::collections::HashSet<u32> = procs.iter().map(|p| p.pid).collect();
-            let leader_i = procs.iter().position(|p| !pids.contains(&p.ppid)).unwrap_or(0);
+            let leader_i = leader(&procs);
             let (name, icon) = display(&key, &procs[leader_i], index);
             App {
                 leader: procs[leader_i].pid,
@@ -253,10 +270,28 @@ pub fn group(procs: Vec<Process>, index: &Index) -> Vec<App> {
     apps
 }
 
+/// The role a Chromium or Electron child names with `--type=` ("renderer",
+/// "gpu-process", or a utility's service: "network").
+pub fn chromium_role(cmdline: &[String]) -> Option<String> {
+    let arg = |k: &str| cmdline.iter().find_map(|a| a.strip_prefix(k)).filter(|v| !v.is_empty());
+    let kind = arg("--type=")?;
+    if kind == "utility" {
+        if let Some(sub) = arg("--utility-sub-type=") {
+            let head = sub.split(".mojom").next().unwrap_or(sub);
+            return Some(head.rsplit('.').next().unwrap_or(head).to_string());
+        }
+    }
+    Some(kind.to_string())
+}
+
 /// A row label for one process inside an app: its program name, and for a
-/// command started from a terminal the folder it runs in ("claude · astra-ui").
+/// command started from a terminal the folder it runs in ("claude · astra-ui"),
+/// for a browser's child its role ("brave · renderer").
 pub fn process_label(p: &Process, app: &App) -> String {
     let is_root = !app.procs.iter().any(|o| o.pid == p.ppid);
+    if let Some(role) = chromium_role(&p.fixed.cmdline) {
+        return format!("{} · {}", program_name(p), role);
+    }
     match (&app.key, is_root, &p.fixed.cwd) {
         (Key::Command(_), true, Some(cwd)) if !cwd.is_empty() && cwd != "/" => format!("{} · {}", program_name(p), cwd),
         _ => program_name(p),
@@ -453,6 +488,28 @@ mod tests {
 
     fn by_cpu(a: &Process, b: &Process) -> Ordering {
         b.cpu.partial_cmp(&a.cpu).unwrap().then(a.pid.cmp(&b.pid))
+    }
+
+    #[test]
+    fn leader_is_the_biggest_tree_not_the_first_started() {
+        let g = "/x";
+        // 5 crash handler starts first; 6 is the browser with two children.
+        let procs = vec![p(5, 1, "crashpad", g, 0.0), p(6, 1, "brave", g, 0.0), p(7, 6, "brave", g, 0.0), p(8, 6, "brave", g, 0.0)];
+        assert_eq!(procs[leader(&procs)].pid, 6);
+        let lone = vec![p(9, 1, "a", g, 0.0), p(10, 1, "b", g, 0.0)];
+        assert_eq!(lone[leader(&lone)].pid, 9, "tie: earliest");
+    }
+
+    #[test]
+    fn chromium_roles() {
+        let v = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        assert_eq!(chromium_role(&v("brave --type=renderer --lang=en")).as_deref(), Some("renderer"));
+        assert_eq!(
+            chromium_role(&v("brave --type=utility --utility-sub-type=network.mojom.NetworkService")).as_deref(),
+            Some("network")
+        );
+        assert_eq!(chromium_role(&v("brave --type=utility --utility-sub-type=audio.mojom.AudioService")).as_deref(), Some("audio"));
+        assert_eq!(chromium_role(&v("brave --enable-features=x")), None);
     }
 
     #[test]
