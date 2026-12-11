@@ -32,11 +32,32 @@ pub fn fill_height(v: f32) -> f32 {
     (v.clamp(0.0, 1.0) * BAR_H).round().max(MIN_FILL)
 }
 
-impl<M> canvas::Program<M> for Bars {
-    type State = ();
+/// Bars change only while they ease; between samples the same geometry is
+/// reused so the renderer does not repaint them.
+#[derive(Default)]
+pub struct BarsCache {
+    cache: canvas::Cache,
+    key: std::cell::RefCell<Vec<u32>>,
+}
 
-    fn draw(&self, _s: &(), renderer: &Renderer, _t: &Theme, bounds: Rectangle, _c: mouse::Cursor) -> Vec<Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
+impl<M> canvas::Program<M> for Bars {
+    type State = BarsCache;
+
+    fn draw(&self, st: &BarsCache, renderer: &Renderer, _t: &Theme, bounds: Rectangle, _c: mouse::Cursor) -> Vec<Geometry> {
+        let mut key: Vec<u32> = self.cores.iter().flatten().map(|v| fill_height(*v) as u32).collect();
+        for c in [self.track, self.fill] {
+            key.extend([c.r, c.g, c.b, c.a].map(f32::to_bits));
+        }
+        if *st.key.borrow() != key {
+            st.cache.clear();
+            *st.key.borrow_mut() = key;
+        }
+        vec![st.cache.draw(renderer, bounds.size(), |frame| self.paint(frame))]
+    }
+}
+
+impl Bars {
+    fn paint(&self, frame: &mut Frame) {
         for (ci, core) in self.cores.iter().enumerate() {
             let x = ci as f32 * (BAR_W + GAP_X);
             for (ti, v) in core.iter().enumerate() {
@@ -46,7 +67,6 @@ impl<M> canvas::Program<M> for Bars {
                 frame.fill(&Path::rounded_rectangle(Point::new(x, y + BAR_H - h), Size::new(BAR_W, h), 4.0.into()), self.fill);
             }
         }
-        vec![frame.into_geometry()]
     }
 }
 

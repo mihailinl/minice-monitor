@@ -49,6 +49,29 @@ pub fn y_of(v: f32, max: f32, height: f32) -> f32 {
     height * (1.0 - 0.02 - f * 0.96)
 }
 
+/// Cuts a polyline (x increasing) to 0..=width, interpolating where it leaves,
+/// so the chart needs no clip layer of its own.
+pub fn clip_x(pts: &[Point], width: f32) -> Vec<Point> {
+    let mut out = Vec::with_capacity(pts.len());
+    for w in pts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if b.x < 0.0 || a.x > width {
+            continue;
+        }
+        let at = |x: f32| {
+            let t = if (b.x - a.x).abs() < f32::EPSILON { 0.0 } else { (x - a.x) / (b.x - a.x) };
+            Point::new(x, a.y + (b.y - a.y) * t)
+        };
+        let start = if a.x < 0.0 { at(0.0) } else { a };
+        let end = if b.x > width { at(width) } else { b };
+        if out.last() != Some(&start) {
+            out.push(start);
+        }
+        out.push(end);
+    }
+    out
+}
+
 impl Chart {
     fn points(&self, line: &Line, size: iced::Size) -> Vec<Point> {
         let n = line.values.len();
@@ -65,20 +88,36 @@ impl Chart {
     }
 }
 
-impl<M> canvas::Program<M> for Chart {
-    type State = ();
+/// The grid does not move: it is drawn once into a cache, so the renderer sees
+/// the same geometry every frame and repaints only the moving lines.
+#[derive(Default)]
+pub struct GridCache {
+    cache: canvas::Cache,
+    key: std::cell::RefCell<Option<(Vec<u32>, [u32; 4])>>,
+}
 
-    fn draw(&self, _s: &(), renderer: &Renderer, _t: &Theme, bounds: Rectangle, _c: mouse::Cursor) -> Vec<Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
+impl<M> canvas::Program<M> for Chart {
+    type State = GridCache;
+
+    fn draw(&self, st: &GridCache, renderer: &Renderer, _t: &Theme, bounds: Rectangle, _c: mouse::Cursor) -> Vec<Geometry> {
         let size = bounds.size();
-        for g in &self.grid {
-            let y = (size.height * (1.0 - g)).round() + 0.5;
-            let p = Path::line(Point::new(0.0, y), Point::new(size.width, y));
-            frame.stroke(&p, Stroke::default().with_color(self.grid_color).with_width(1.0));
+        let c = self.grid_color;
+        let key = (self.grid.iter().map(|g| g.to_bits()).collect(), [c.r.to_bits(), c.g.to_bits(), c.b.to_bits(), c.a.to_bits()]);
+        if st.key.borrow().as_ref() != Some(&key) {
+            st.cache.clear();
+            *st.key.borrow_mut() = Some(key);
         }
-        frame.with_clip(Rectangle::new(Point::ORIGIN, size), |frame| {
+        let grid = st.cache.draw(renderer, size, |frame| {
+            for g in &self.grid {
+                let y = (size.height * (1.0 - g)).round() + 0.5;
+                let p = Path::line(Point::new(0.0, y), Point::new(size.width, y));
+                frame.stroke(&p, Stroke::default().with_color(c).with_width(1.0));
+            }
+        });
+        let mut frame = Frame::new(renderer, size);
+        {
             for line in &self.lines {
-                let pts = self.points(line, size);
+                let pts = clip_x(&self.points(line, size), size.width);
                 if pts.len() < 2 {
                     continue;
                 }
@@ -123,8 +162,8 @@ impl<M> canvas::Program<M> for Chart {
                     },
                 );
             }
-        });
-        vec![frame.into_geometry()]
+        }
+        vec![grid, frame.into_geometry()]
     }
 }
 
@@ -141,6 +180,14 @@ mod tests {
         // Settled: newest at the edge, the oldest visible at 0.
         assert!((x_of(0, 60, 1.0, w) - w).abs() < 1e-3);
         assert!(x_of(59, 60, 1.0, w).abs() < 1e-3);
+    }
+
+    #[test]
+    fn clips_to_the_width() {
+        let pts = [Point::new(-10.0, 0.0), Point::new(10.0, 20.0), Point::new(50.0, 20.0), Point::new(110.0, 80.0)];
+        let c = clip_x(&pts, 100.0);
+        assert_eq!(c, vec![Point::new(0.0, 10.0), Point::new(10.0, 20.0), Point::new(50.0, 20.0), Point::new(100.0, 70.0)]);
+        assert!(clip_x(&[Point::new(-5.0, 1.0), Point::new(-1.0, 1.0)], 100.0).is_empty());
     }
 
     #[test]

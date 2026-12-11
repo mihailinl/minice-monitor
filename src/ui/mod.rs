@@ -23,6 +23,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+/// Wayland app id, the .desktop file's name and the single-instance bus name.
+pub const APP_ID: &str = "org.minice.Monitor";
+
 pub const GLIDE: Duration = Duration::from_millis(950);
 pub const EASE: Duration = Duration::from_millis(600);
 pub const TAB_FADE: Duration = Duration::from_millis(340);
@@ -331,10 +334,10 @@ impl Monitor {
         tab || dialog || glide || tweens
     }
 
-    /// Frame interval: 60 fps for the short transitions; for glides about
-    /// half a pixel of movement per frame, which is all the eye needs and keeps
-    /// the software renderer's repaints down (Overview 20 fps; History's 5 and
-    /// 30 minute charts move a few pixels a second, so 8 and 4 fps).
+    /// Frame interval: 60 fps for the short transitions; for glides about one
+    /// device pixel of movement per frame (Overview's charts move ~16 px/s at
+    /// 125 %: 12.5 fps), which keeps the software renderer's repaints down;
+    /// History's 5 and 30 minute charts move a few pixels a second: 8 and 4 fps.
     fn frame_ms(&self) -> u64 {
         let now = Instant::now();
         if now.saturating_duration_since(self.tab_at) < TAB_FADE || self.ending.is_some() {
@@ -343,7 +346,7 @@ impl Monitor {
         match (self.tab, self.range) {
             (Tab::History, Range::Min5) => 120,
             (Tab::History, Range::Min30) => 250,
-            _ => 50,
+            _ => 80,
         }
     }
 
@@ -565,6 +568,8 @@ pub fn run(tab: Tab) -> iced::Result {
         // SAFETY: first thing the UI does, before iced starts any threads.
         unsafe { std::env::set_var("ICED_BACKEND", "tiny-skia") };
     }
+    // KDE's Rounded Corners effect would stroke a black outline over the glass rim.
+    minice_glass::kwin_effects::keep_own_frame(APP_ID);
     let app = iced::application(move || Monitor::boot(tab), Monitor::update, Monitor::view)
         .title(Monitor::title)
         .subscription(Monitor::subscription)
@@ -575,7 +580,7 @@ pub fn run(tab: Tab) -> iced::Result {
             min_size: Some(Size::new(960.0, 620.0)),
             decorations: false,
             transparent: true,
-            platform_specific: window::settings::PlatformSpecific { application_id: "org.minice.Monitor".into(), ..Default::default() },
+            platform_specific: window::settings::PlatformSpecific { application_id: APP_ID.into(), ..Default::default() },
             ..Default::default()
         });
     minice_glass::fonts::load(app).run()

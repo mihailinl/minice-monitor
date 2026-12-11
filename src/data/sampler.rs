@@ -203,8 +203,8 @@ impl Sampler {
 
         let every = |n: u64| self.seq % n == 1 || self.last_table.is_none();
         let detail = match demand {
-            Demand::All if !background || every(2) => Some(Detail::Full),
-            Demand::Top if every(if background { 4 } else { 2 }) => Some(Detail::Light),
+            Demand::All if !background || every(4) => Some(Detail::Full),
+            Demand::Top if every(if background { 6 } else { 2 }) => Some(Detail::Light),
             _ => None,
         };
         let (apps, counts) = match detail {
@@ -385,10 +385,10 @@ mod tests {
         let t = fixture();
         t.file("proc/10/stat", "10 (app) S 1 10 10 0 -1 0 0 0 0 0 5 5 0 0 20 0 1 0 100 0 10 0 0\n");
         let mut s = Sampler::new(t.root(), Arc::new(Index::default()), None);
-        let ticks = |s: &mut Sampler, d: Demand, bg: bool| (0..8).filter(|_| s.sample(d, bg).apps.is_some()).count();
-        assert_eq!(ticks(&mut s, Demand::All, false), 8);
-        assert_eq!(ticks(&mut s, Demand::All, true), 4);
-        assert_eq!(ticks(&mut s, Demand::Top, false), 4);
+        let ticks = |s: &mut Sampler, d: Demand, bg: bool| (0..12).filter(|_| s.sample(d, bg).apps.is_some()).count();
+        assert_eq!(ticks(&mut s, Demand::All, false), 12);
+        assert_eq!(ticks(&mut s, Demand::All, true), 3);
+        assert_eq!(ticks(&mut s, Demand::Top, false), 6);
         assert_eq!(ticks(&mut s, Demand::Top, true), 2);
         assert_eq!(ticks(&mut s, Demand::None, false), 0);
     }

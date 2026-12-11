@@ -1,7 +1,7 @@
 //! Small pieces every tab uses: the tab capsule, cards, tiles, plates.
 
 use super::{Msg, Tab};
-use iced::widget::{Space, button, container, image, row, stack, svg, text};
+use iced::widget::{Space, button, container, row, text};
 use iced::{Alignment, Background, Border, Color, Element, Font, Length, Shadow, Vector};
 use minice_glass::{Tokens, fonts, glyph, titlebar};
 use std::path::Path;
@@ -98,15 +98,7 @@ pub fn app_tile<'a>(t: &Tokens, icon: Option<&Path>, fallback: &'static str, siz
     };
     let inner = (size * 0.66).round();
     match icon {
-        Some(p) => {
-            let base = titlebar::tile(t, "silver", "", size, radius, 0.0, false);
-            let ic: Element<'a, Msg> = if p.extension().is_some_and(|e| e == "svg") {
-                svg(svg::Handle::from_path(p)).width(inner).height(inner).into()
-            } else {
-                image(image::Handle::from_path(p)).width(inner).height(inner).into()
-            };
-            stack![base, container(ic).center(size)].into()
-        }
+        Some(p) => titlebar::tile(t, "silver", "", size, radius, 0.0, false).icon(titlebar::TileIcon::from_path(p), inner).into(),
         None => {
             let hue = if fallback == super::glyphs::TERM { "matcha" } else { "silver" };
             titlebar::tile(t, hue, fallback, size, radius, (size * 0.58).round(), false).into()
