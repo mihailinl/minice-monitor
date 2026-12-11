@@ -11,7 +11,7 @@ use super::{Root, text};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone)]
@@ -94,6 +94,10 @@ pub struct Sampler {
 /// What the visible view needs, as [`Demand`] in a u8; the UI sets it.
 pub static DEMAND: AtomicU8 = AtomicU8::new(1);
 
+/// True while the window is in the background (not focused): the process
+/// table is then read half as often, and the UI takes snapshots in pairs.
+pub static BACKGROUND: AtomicBool = AtomicBool::new(false);
+
 /// What the visible view needs from the process table, set by the UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Demand {
@@ -154,7 +158,7 @@ impl Sampler {
         }
     }
 
-    pub fn sample(&mut self, demand: Demand) -> Snapshot {
+    pub fn sample(&mut self, demand: Demand, background: bool) -> Snapshot {
         let now = Instant::now();
         let elapsed = self.last.map(|l| now.duration_since(l).as_secs_f64()).unwrap_or(1.0).max(1e-3);
         self.last = Some(now);
@@ -197,9 +201,10 @@ impl Sampler {
         let uptime_s = cpu::parse_uptime(&text::read(&self.root.proc("uptime")).unwrap_or_default());
         let net = self.sample_net(elapsed, uptime_s);
 
+        let every = |n: u64| self.seq % n == 1 || self.last_table.is_none();
         let detail = match demand {
-            Demand::All => Some(Detail::Full),
-            Demand::Top if self.seq % 2 == 1 || self.last_table.is_none() => Some(Detail::Light),
+            Demand::All if !background || every(2) => Some(Detail::Full),
+            Demand::Top if every(if background { 4 } else { 2 }) => Some(Detail::Light),
             _ => None,
         };
         let (apps, counts) = match detail {
@@ -309,6 +314,7 @@ pub fn spawn(
     mut sampler: Sampler,
     period: Duration,
     demand: &'static AtomicU8,
+    background: &'static AtomicBool,
     mut sink: impl FnMut(Snapshot) -> bool + Send + 'static,
 ) -> std::thread::JoinHandle<()> {
     std::thread::Builder::new()
@@ -320,7 +326,7 @@ pub fn spawn(
             let start = Instant::now();
             let mut n: u32 = 0;
             loop {
-                let snap = sampler.sample(Demand::from_u8(demand.load(Ordering::Relaxed)));
+                let snap = sampler.sample(Demand::from_u8(demand.load(Ordering::Relaxed)), background.load(Ordering::Relaxed));
                 if !sink(snap) {
                     return;
                 }
@@ -360,7 +366,7 @@ mod tests {
         let t = fixture();
         let state = t.dir.join("state/net-today");
         let mut s = Sampler::new(t.root(), Arc::new(Index::default()), Some(state.clone()));
-        let a = s.sample(Demand::None);
+        let a = s.sample(Demand::None, false);
         assert_eq!(&*a.cpu.model, "Ryzen 9 9950X3D");
         assert!(a.gpu.is_none(), "no DRM cards: GPU card hidden");
         assert!(a.apps.is_none());
@@ -370,13 +376,26 @@ mod tests {
 
         t.file("proc/stat", "cpu 200 0 0 1000 0 0 0 0\ncpu0 150 0 0 450 0 0 0 0\ncpu1 50 0 0 550 0 0 0 0\n")
             .file("proc/net/dev", "h\nh\n  eth0: 3000 0 0 0 0 0 0 0 500 0 0 0 0 0 0 0\n");
-        let b = s.sample(Demand::None);
+        let b = s.sample(Demand::None, false);
         assert!((b.cpu.total - 0.5).abs() < 1e-6);
         assert_eq!(b.cpu.threads, vec![1.0, 0.0]);
         assert_eq!(b.cpu.groups.len(), 1);
         assert!((b.cpu.group_avg(&b.cpu.groups[0]) - 0.5).abs() < 1e-6);
         assert!(b.net.rx_bps > 0.0);
         assert_eq!(b.load, [1.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn process_table_rate_follows_demand_and_focus() {
+        let t = fixture();
+        t.file("proc/10/stat", "10 (app) S 1 10 10 0 -1 0 0 0 0 0 5 5 0 0 20 0 1 0 100 0 10 0 0\n");
+        let mut s = Sampler::new(t.root(), Arc::new(Index::default()), None);
+        let ticks = |s: &mut Sampler, d: Demand, bg: bool| (0..8).filter(|_| s.sample(d, bg).apps.is_some()).count();
+        assert_eq!(ticks(&mut s, Demand::All, false), 8);
+        assert_eq!(ticks(&mut s, Demand::All, true), 4);
+        assert_eq!(ticks(&mut s, Demand::Top, false), 4);
+        assert_eq!(ticks(&mut s, Demand::Top, true), 2);
+        assert_eq!(ticks(&mut s, Demand::None, false), 0);
     }
 
     #[test]

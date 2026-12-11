@@ -1,6 +1,7 @@
 //! The window: state, messages, and the three tabs.
 
 mod bars;
+mod card;
 mod chart;
 mod glyphs;
 mod history;
@@ -10,7 +11,7 @@ mod processes;
 
 use crate::data::apps::{App, Key};
 use crate::data::kill::{self, Target};
-use crate::data::sampler::{self, DEMAND, Demand, Snapshot};
+use crate::data::sampler::{self, BACKGROUND, DEMAND, Demand, Snapshot};
 use crate::data::{Root, desktop::Index};
 use crate::history::{History, Range};
 use iced::widget::{column, container, stack};
@@ -128,8 +129,9 @@ pub enum Msg {
     Resize(window::Direction),
     Maximized(bool),
     Event(Event),
-    Sample(Arc<Snapshot>),
-    Frame(Instant),
+    /// One snapshot, or two while the window is in the background.
+    Sample(Vec<Arc<Snapshot>>),
+    Frame,
     Tab(Tab),
     Range(Range),
     Sort(Column),
@@ -207,9 +209,22 @@ impl Monitor {
         "Monitor".into()
     }
 
+    /// Whether charts glide and bars ease. Only while the window is focused:
+    /// a software-rendered glide repaints the charts 30 times a second, which
+    /// is fine while someone watches it and too much for a window in the
+    /// background (then the charts step once a second). Reduced motion: never.
+    pub(crate) fn moving(&self) -> bool {
+        self.glass.active && !motion::reduced()
+    }
+
+    /// A tween's value now, or its target when nothing moves.
+    pub(crate) fn eased(&self, tw: &Tween) -> f32 {
+        if self.moving() { tw.value(self.now) } else { tw.target() }
+    }
+
     /// 0..1: how far the charts have glided towards the newest sample.
     pub(crate) fn glide(&self) -> f32 {
-        if motion::reduced() {
+        if !self.moving() {
             return 1.0;
         }
         (self.now.saturating_duration_since(self.sample_at).as_secs_f32() / GLIDE.as_secs_f32()).clamp(0.0, 1.0)
@@ -314,9 +329,25 @@ impl Monitor {
         let reduced = motion::reduced();
         let tab = now.saturating_duration_since(self.tab_at) < TAB_FADE && !reduced;
         let dialog = self.ending.as_ref().is_some_and(|e| now.saturating_duration_since(e.opened) < DIALOG_IN) && !reduced;
-        let glide = self.tab != Tab::Processes && !reduced && now.saturating_duration_since(self.sample_at) < GLIDE;
-        let tweens = self.tab == Tab::Overview && !reduced && now.saturating_duration_since(self.sample_at) < EASE;
+        let glide = self.tab != Tab::Processes && self.moving() && now.saturating_duration_since(self.sample_at) < GLIDE;
+        let tweens = self.tab == Tab::Overview && self.moving() && now.saturating_duration_since(self.sample_at) < EASE;
         tab || dialog || glide || tweens
+    }
+
+    /// Frame interval: 60 fps for the short transitions; for glides about
+    /// half a pixel of movement per frame, which is all the eye needs and keeps
+    /// the software renderer's repaints down (Overview 20 fps; History's 5 and
+    /// 30 minute charts move a few pixels a second, so 8 and 4 fps).
+    fn frame_ms(&self) -> u64 {
+        let now = Instant::now();
+        if now.saturating_duration_since(self.tab_at) < TAB_FADE || self.ending.is_some() {
+            return 16;
+        }
+        match (self.tab, self.range) {
+            (Tab::History, Range::Min5) => 120,
+            (Tab::History, Range::Min30) => 250,
+            _ => 50,
+        }
     }
 
     pub fn update(&mut self, m: Msg) -> Task<Msg> {
@@ -328,7 +359,7 @@ impl Monitor {
                     self.id = Some(id);
                     return minice_glass::attach(id, Msg::Fx);
                 }
-                Msg::Sample(s) => self.on_sample(s),
+                Msg::Sample(batch) => batch.into_iter().for_each(|s| self.on_sample(s)),
                 Msg::System(s) => self.set_system(*s),
                 // The first configure comes before the window id: keep the size,
                 // or the blur region would stay empty until the next resize.
@@ -356,8 +387,14 @@ impl Monitor {
                     self.glass.resized(s);
                     return window::is_maximized(id).map(Msg::Maximized);
                 }
-                Event::Window(window::Event::Focused) => self.glass.active = true,
-                Event::Window(window::Event::Unfocused) => self.glass.active = false,
+                Event::Window(window::Event::Focused) => {
+                    self.glass.active = true;
+                    BACKGROUND.store(false, Ordering::Relaxed);
+                }
+                Event::Window(window::Event::Unfocused) => {
+                    self.glass.active = false;
+                    BACKGROUND.store(true, Ordering::Relaxed);
+                }
                 Event::Keyboard(iced::keyboard::Event::KeyPressed { key, .. }) => {
                     use iced::keyboard::{Key, key::Named};
                     match key {
@@ -370,8 +407,8 @@ impl Monitor {
                 }
                 _ => {}
             },
-            Msg::Sample(s) => self.on_sample(s),
-            Msg::Frame(_) => {}
+            Msg::Sample(batch) => batch.into_iter().for_each(|s| self.on_sample(s)),
+            Msg::Frame => {}
             Msg::Tab(t) => self.set_tab(t),
             Msg::Range(r) => {
                 self.range = r;
@@ -485,9 +522,7 @@ impl Monitor {
             samples().map(Msg::Sample),
         ];
         if self.animating() {
-            // Short transitions at 60 fps; the slow glides need no more than 30.
-            let fast = Instant::now().saturating_duration_since(self.tab_at) < TAB_FADE || self.ending.is_some();
-            subs.push(minice_glass::frame_tick(if fast { 16 } else { 33 }).map(Msg::Frame));
+            subs.push(minice_glass::frame_tick(self.frame_ms()).map(|_| Msg::Frame));
         }
         if matches!(self.ending.as_ref().map(|e| &e.phase), Some(Phase::Ending(_))) {
             subs.push(minice_glass::frame_tick(250).map(Msg::Poll));
@@ -496,16 +531,25 @@ impl Monitor {
     }
 }
 
-/// Snapshots from the sampler thread, one per second.
-fn samples() -> Subscription<Arc<Snapshot>> {
+/// Snapshots from the sampler thread: one per second, or two every two
+/// seconds while the window is in the background (one repaint instead of
+/// two; the history still gets every second).
+fn samples() -> Subscription<Vec<Arc<Snapshot>>> {
     Subscription::run(|| {
-        iced::stream::channel(2, async |mut out: iced::futures::channel::mpsc::Sender<Arc<Snapshot>>| {
+        iced::stream::channel(2, async |mut out: iced::futures::channel::mpsc::Sender<Vec<Arc<Snapshot>>>| {
             use iced::futures::{SinkExt, StreamExt};
-            let (tx, mut rx) = iced::futures::channel::mpsc::unbounded::<Arc<Snapshot>>();
+            let (tx, mut rx) = iced::futures::channel::mpsc::unbounded::<Vec<Arc<Snapshot>>>();
             std::thread::spawn(move || {
                 let index = Arc::new(Index::load(&crate::data::desktop::application_dirs()));
                 let s = sampler::Sampler::new(Root::system(), index, crate::data::net::state_file());
-                sampler::spawn(s, Duration::from_secs(1), &DEMAND, move |snap| tx.unbounded_send(Arc::new(snap)).is_ok());
+                let mut held: Vec<Arc<Snapshot>> = Vec::with_capacity(2);
+                sampler::spawn(s, Duration::from_secs(1), &DEMAND, &BACKGROUND, move |snap| {
+                    held.push(Arc::new(snap));
+                    if BACKGROUND.load(Ordering::Relaxed) && held.len() < 2 {
+                        return true;
+                    }
+                    tx.unbounded_send(std::mem::take(&mut held)).is_ok()
+                });
             });
             while let Some(s) = rx.next().await {
                 if out.send(s).await.is_err() {

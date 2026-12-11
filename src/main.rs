@@ -57,7 +57,7 @@ fn bench(secs: u64, demand: data::sampler::Demand) {
             warm = (process_cpu_s(), std::time::Instant::now());
         }
         let t = std::time::Instant::now();
-        let snap = s.sample(demand);
+        let snap = s.sample(demand, false);
         let took = t.elapsed();
         cpu.push(snap.self_cpu);
         let apps = snap.apps.as_ref().map(|a| a.len()).unwrap_or(0);

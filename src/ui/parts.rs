@@ -56,15 +56,11 @@ pub fn tabs<'a>(t: &Tokens, tab: Tab) -> Element<'a, Msg> {
     row![Space::new().width(4), segmented(t, &items, tab, 14.0, 14.0, Msg::Tab)].into()
 }
 
-/// A Monitor card: radius 20, `card`, top highlight (glass) or 1 px ring (flat).
-pub fn card<'a>(t: &Tokens, content: impl Into<Element<'a, Msg>>, padding: iced::Padding) -> container::Container<'a, Msg> {
-    let (bg, ring, glass) = (t.card, t.card_ring, t.glass);
-    container(content).padding(padding).style(move |_| container::Style {
-        background: Some(bg.into()),
-        border: Border { radius: 20.0.into(), width: if glass { 0.0 } else { 1.0 }, color: ring },
-        shadow: if glass { Shadow { color: ring, offset: Vector::new(0.0, 1.0), blur_radius: 0.0 } } else { Shadow::default() },
-        ..Default::default()
-    })
+/// A Monitor card filling its cell: radius 20, `card`, top highlight (glass)
+/// or 1 px ring (flat).
+pub fn card<'a>(t: &Tokens, content: impl Into<Element<'a, Msg>>, padding: iced::Padding) -> Element<'a, Msg> {
+    let inner = container(content).padding(padding).width(Length::Fill).height(Length::Fill);
+    super::card::card(inner, t.card, t.card_ring, t.glass, 20.0).into()
 }
 
 /// Card heading: label 13 `muted` over a name 15 / 500.

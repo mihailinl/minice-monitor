@@ -72,7 +72,7 @@ fn cpu<'a>(m: &'a Monitor, t: &Tokens, s: &crate::data::sampler::Snapshot) -> El
         let cores: Vec<Vec<f32>> = g
             .cores
             .iter()
-            .map(|core| core.threads.iter().map(|&i| m.threads.get(i).map(|tw| tw.value(m.now)).unwrap_or(0.0)).collect())
+            .map(|core| core.threads.iter().map(|&i| m.threads.get(i).map(|tw| m.eased(tw)).unwrap_or(0.0)).collect())
             .collect();
         let bars = Bars { cores, track: t.track, fill: t.accent };
         let size = bars.size();
@@ -104,9 +104,6 @@ fn cpu<'a>(m: &'a Monitor, t: &Tokens, s: &crate::data::sampler::Snapshot) -> El
     .width(140);
     let bottom = row![groups, Space::new().width(Length::Fill), stats].align_y(Alignment::End);
     parts::card(t, column![head, Space::new().height(10), chart, Space::new().height(Length::Fill), bottom], pad())
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
 }
 
 fn memory<'a>(m: &'a Monitor, t: &Tokens, s: &crate::data::sampler::Snapshot) -> Element<'a, Msg> {
@@ -122,7 +119,7 @@ fn memory<'a>(m: &'a Monitor, t: &Tokens, s: &crate::data::sampler::Snapshot) ->
     ]
     .spacing(12);
     let soft = t.accent_at(0.4);
-    let bar = parts::bar(t.track, 12.0, 6.0, &[(m.mem_apps.value(m.now), t.accent), (m.mem_cache.value(m.now), soft)]);
+    let bar = parts::bar(t.track, 12.0, 6.0, &[(m.eased(&m.mem_apps), t.accent), (m.eased(&m.mem_cache), soft)]);
     let legend_row = |c: Color, k: &'static str, v: u64| {
         row![parts::dot(c), text(k).size(LABEL).color(t.muted).width(Length::Fill), text(format::mem(v)).size(LABEL).color(t.ink)]
             .spacing(8)
@@ -148,9 +145,6 @@ fn memory<'a>(m: &'a Monitor, t: &Tokens, s: &crate::data::sampler::Snapshot) ->
         column![head, Space::new().height(14), bar, Space::new().height(12), legend, Space::new().height(14), chart, Space::new().height(Length::Fill), foot],
         pad(),
     )
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .into()
 }
 
 fn gpu<'a>(m: &'a Monitor, t: &Tokens, s: &crate::data::sampler::Snapshot) -> Option<Element<'a, Msg>> {
@@ -165,16 +159,13 @@ fn gpu<'a>(m: &'a Monitor, t: &Tokens, s: &crate::data::sampler::Snapshot) -> Op
                 text("VRAM").size(LABEL).color(t.muted).width(Length::Fill),
                 text(format!("{} of {} GB", format::gb(used), format::gb_total(total))).size(LABEL).color(t.ink)
             ])
-            .push(parts::bar(t.track, 6.0, 3.0, &[(m.vram.value(m.now), t.accent)]));
+            .push(parts::bar(t.track, 6.0, 3.0, &[(m.eased(&m.vram), t.accent)]));
     }
     let temp = r.temp_c.map(|c| format!("{c:.0} °C")).unwrap_or_default();
     let power = r.power_w.map(|w| format!("{w:.0} W")).unwrap_or_default();
     foot = foot.push(row![text(temp).size(SMALL).color(t.muted).width(Length::Fill), text(power).size(SMALL).color(t.muted)]);
     Some(
-        parts::card(t, column![head, Space::new().height(12), chart, Space::new().height(Length::Fill), foot], pad())
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into(),
+        parts::card(t, column![head, Space::new().height(12), chart, Space::new().height(Length::Fill), foot], pad()),
     )
 }
 
@@ -205,9 +196,6 @@ fn network<'a>(m: &'a Monitor, t: &Tokens, s: &crate::data::sampler::Snapshot) -
     ]
     .spacing(6);
     parts::card(t, column![head, Space::new().height(12), chart, Space::new().height(Length::Fill), foot], pad())
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
 }
 
 fn top_processes<'a>(m: &'a Monitor, t: &Tokens) -> Element<'a, Msg> {
@@ -254,7 +242,4 @@ fn top_processes<'a>(m: &'a Monitor, t: &Tokens) -> Element<'a, Msg> {
         ]);
     }
     parts::card(t, column![head, Space::new().height(6), table], Padding { top: 14.0, right: 10.0, bottom: 10.0, left: 18.0 })
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
 }

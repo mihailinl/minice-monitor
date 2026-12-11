@@ -103,7 +103,7 @@ fn card<'a>(m: &'a Monitor, t: &Tokens, title: &'static str, specs: Vec<Spec<'a>
     // Dashed series under the solid one, as the mockup draws them.
     lines.sort_by_key(|l| !l.dashed);
     let (_, filled) = specs[0].series.buckets(step, 1, m.hist.seq);
-    let glide = if minice_glass::motion::reduced() { 1.0 } else { ((filled as f32 - 1.0) + m.glide()) / step as f32 };
+    let glide = if !m.moving() { 1.0 } else { ((filled as f32 - 1.0) + m.glide()) / step as f32 };
     let chart = Chart { lines, max, slots: points, glide: glide.clamp(0.0, 1.0), grid: vec![0.5, 1.0], grid_color: t.white(0.07) };
     let small = |s: String| text(s).size(11).color(t.muted);
     let yaxis = column![small(ylabels[0].clone()), Space::new().height(Length::Fill), small(ylabels[1].clone()), Space::new().height(Length::Fill), small("0".into())]
@@ -119,9 +119,6 @@ fn card<'a>(m: &'a Monitor, t: &Tokens, title: &'static str, specs: Vec<Spec<'a>
     .height(Length::Fill);
     let body = row![yaxis, plot].spacing(10).height(Length::Fill);
     parts::card(t, column![head, Space::new().height(10), body], Padding { top: 14.0, right: 18.0, bottom: 12.0, left: 18.0 })
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
 }
 
 #[cfg(test)]
