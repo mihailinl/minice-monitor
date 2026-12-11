@@ -1,0 +1,138 @@
+//! History: CPU, Memory and Network over the chosen range, ending at "now".
+
+use super::chart::{Chart, Fill, Line};
+use super::parts::{self, LABEL};
+use super::{Monitor, Msg};
+use crate::data::cpu::GroupKind;
+use crate::format;
+use crate::history::{Range, Series};
+use iced::widget::{Space, canvas, column, row, text};
+use iced::{Alignment, Element, Length, Padding};
+use minice_glass::{Tokens, fonts};
+
+pub fn ranges<'a>(t: &Tokens, r: Range) -> Element<'a, Msg> {
+    let items: Vec<(Range, &'static str)> = Range::ALL.iter().map(|r| (*r, r.label())).collect();
+    parts::segmented(t, &items, r, 13.0, 12.0, Msg::Range)
+}
+
+struct Spec<'a> {
+    series: &'a Series,
+    label: String,
+    now: String,
+    dashed: bool,
+}
+
+pub fn view(m: &Monitor) -> Element<'_, Msg> {
+    let t = m.tokens();
+    let Some(s) = &m.snap else { return Space::new().into() };
+    let mut cpu_specs = Vec::new();
+    if s.cpu.groups.len() == 2 {
+        for (i, g) in s.cpu.groups.iter().enumerate() {
+            cpu_specs.push(Spec {
+                series: &m.hist.groups[i.min(m.hist.groups.len() - 1)],
+                label: g.kind.label().into(),
+                now: format::pct(s.cpu.group_avg(g)),
+                dashed: g.kind == GroupKind::Frequency,
+            });
+        }
+    } else {
+        cpu_specs.push(Spec { series: &m.hist.cpu, label: "Total".into(), now: format::pct(s.cpu.total), dashed: false });
+    }
+    let cpu = card(m, t, "CPU", cpu_specs, 1.0, ["100%".into(), "50%".into()]);
+
+    let total = s.mem.total as f32;
+    let gb = |b: f32| format!("{:.0} GB", b / (1u64 << 30) as f32);
+    let mem = card(
+        m,
+        t,
+        "Memory",
+        vec![Spec { series: &m.hist.mem, label: "Used".into(), now: format::mem(s.mem.apps), dashed: false }],
+        total,
+        [gb(total), gb(total / 2.0)],
+    );
+
+    let (n, step) = m.range.shape();
+    let span = n * step + step;
+    let peak = m.hist.rx.max_last(span).max(m.hist.tx.max_last(span)).max(64.0 * 1024.0);
+    let max = format::nice_rate_ceil(peak as f64);
+    let net = card(
+        m,
+        t,
+        "Network",
+        vec![
+            Spec { series: &m.hist.rx, label: "Download".into(), now: format::rate_mb(s.net.rx_bps), dashed: false },
+            Spec { series: &m.hist.tx, label: "Upload".into(), now: format::rate_mb(s.net.tx_bps), dashed: true },
+        ],
+        max as f32,
+        [axis_rate(max), axis_rate(max / 2.0)],
+    );
+    column![cpu, mem, net].spacing(10).into()
+}
+
+/// Axis labels for rates: "10 MB/s", "5 MB/s", "500 KB/s".
+fn axis_rate(v: f64) -> String {
+    const MB: f64 = 1024.0 * 1024.0;
+    if v >= MB { format!("{} MB/s", trim(v / MB)) } else { format!("{} KB/s", trim(v / 1024.0)) }
+}
+
+fn trim(v: f64) -> String {
+    if (v - v.round()).abs() < 0.05 { format!("{:.0}", v.round()) } else { format!("{v:.1}") }
+}
+
+fn card<'a>(m: &'a Monitor, t: &Tokens, title: &'static str, specs: Vec<Spec<'a>>, max: f32, ylabels: [String; 2]) -> Element<'a, Msg> {
+    let (points, step) = m.range.shape();
+    let mut head = row![text(title).size(LABEL).font(fonts::MEDIUM).color(t.ink).width(Length::Fill)].spacing(18).align_y(Alignment::Center);
+    let mut lines = Vec::new();
+    for (i, s) in specs.iter().enumerate() {
+        let color = if s.dashed { t.muted } else { t.accent };
+        head = head.push(
+            row![parts::swatch(color, s.dashed), text(s.label.clone()).size(LABEL).color(t.muted), text(s.now.clone()).size(LABEL).color(t.ink)]
+                .spacing(8)
+                .align_y(Alignment::Center),
+        );
+        let (values, filled) = s.series.buckets(step, points + 1, m.hist.seq);
+        let _ = filled;
+        lines.push(Line {
+            values,
+            color,
+            width: if s.dashed { 1.5 } else { 1.8 },
+            dashed: s.dashed,
+            fill: if i == 0 && !s.dashed { Fill::Solid(t.accent_at(0.14)) } else { Fill::None },
+        });
+    }
+    // Dashed series under the solid one, as the mockup draws them.
+    lines.sort_by_key(|l| !l.dashed);
+    let (_, filled) = specs[0].series.buckets(step, 1, m.hist.seq);
+    let glide = if minice_glass::motion::reduced() { 1.0 } else { ((filled as f32 - 1.0) + m.glide()) / step as f32 };
+    let chart = Chart { lines, max, slots: points, glide: glide.clamp(0.0, 1.0), grid: vec![0.5, 1.0], grid_color: t.white(0.07) };
+    let small = |s: String| text(s).size(11).color(t.muted);
+    let yaxis = column![small(ylabels[0].clone()), Space::new().height(Length::Fill), small(ylabels[1].clone()), Space::new().height(Length::Fill), small("0".into())]
+        .align_x(Alignment::End)
+        .width(44)
+        .height(Length::Fill);
+    let plot = column![
+        canvas(chart).width(Length::Fill).height(Length::Fill),
+        row![small(m.range.ago().into()), Space::new().width(Length::Fill), small("now".into())]
+    ]
+    .spacing(4)
+    .width(Length::Fill)
+    .height(Length::Fill);
+    let body = row![yaxis, plot].spacing(10).height(Length::Fill);
+    parts::card(t, column![head, Space::new().height(10), body], Padding { top: 14.0, right: 18.0, bottom: 12.0, left: 18.0 })
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn axis_labels() {
+        assert_eq!(axis_rate(10.0 * 1024.0 * 1024.0), "10 MB/s");
+        assert_eq!(axis_rate(5.0 * 1024.0 * 1024.0), "5 MB/s");
+        assert_eq!(axis_rate(512.0 * 1024.0), "512 KB/s");
+        assert_eq!(axis_rate(2.5 * 1024.0 * 1024.0), "2.5 MB/s");
+    }
+}

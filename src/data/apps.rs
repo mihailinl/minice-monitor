@@ -31,6 +31,8 @@ pub struct App {
     pub name: String,
     /// Icon name from the app's `.desktop` file.
     pub icon: Option<String>,
+    /// That icon's file, resolved by the sampler (icon themes are slow to search).
+    pub icon_path: Option<std::sync::Arc<std::path::Path>>,
     pub procs: Vec<Process>,
     /// The process shown as the app's PID: its earliest started root.
     pub leader: u32,
@@ -213,6 +215,7 @@ pub fn group(procs: Vec<Process>, index: &Index) -> Vec<App> {
                 key,
                 name,
                 icon,
+                icon_path: None,
                 procs,
             }
         })

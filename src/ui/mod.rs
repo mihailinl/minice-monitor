@@ -1,0 +1,528 @@
+//! The window: state, messages, and the three tabs.
+
+mod bars;
+mod chart;
+mod glyphs;
+mod history;
+mod overview;
+mod parts;
+mod processes;
+
+use crate::data::apps::{App, Key};
+use crate::data::kill::{self, Target};
+use crate::data::sampler::{self, DEMAND, Demand, Snapshot};
+use crate::data::{Root, desktop::Index};
+use crate::history::{History, Range};
+use iced::widget::{column, container, stack};
+use iced::{Color, Element, Event, Length, Size, Subscription, Task, window};
+use minice_glass::motion::{self, Tween};
+use minice_glass::{Glass, WinAction, frame, titlebar};
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+pub const GLIDE: Duration = Duration::from_millis(950);
+pub const EASE: Duration = Duration::from_millis(600);
+pub const TAB_FADE: Duration = Duration::from_millis(340);
+pub const DIALOG_IN: Duration = Duration::from_millis(220);
+/// How long End task waits before offering force quit.
+pub const GRACE: Duration = Duration::from_secs(3);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tab {
+    #[default]
+    Overview,
+    Processes,
+    History,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 3] = [Tab::Overview, Tab::Processes, Tab::History];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Tab::Overview => "Overview",
+            Tab::Processes => "Processes",
+            Tab::History => "History",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Tab> {
+        Tab::ALL.into_iter().find(|t| t.label().eq_ignore_ascii_case(s))
+    }
+
+    fn demand(self) -> Demand {
+        match self {
+            Tab::Overview => Demand::Top,
+            Tab::Processes => Demand::All,
+            Tab::History => Demand::None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Column {
+    Name,
+    Cpu,
+    Memory,
+    Gpu,
+    Disk,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sort {
+    pub by: Column,
+    /// Highest first.
+    pub desc: bool,
+}
+
+impl Default for Sort {
+    fn default() -> Self {
+        Sort { by: Column::Cpu, desc: true }
+    }
+}
+
+/// What a row of the process table points at.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Pick {
+    App(Key),
+    Proc(Key, Target),
+}
+
+impl Pick {
+    pub fn key(&self) -> &Key {
+        match self {
+            Pick::App(k) | Pick::Proc(k, _) => k,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Phase {
+    Confirm,
+    /// TERM sent; waiting to see whether everything ended.
+    Ending(Instant),
+    /// Still running after the grace time: offer force quit.
+    Stuck,
+}
+
+#[derive(Debug, Clone)]
+pub struct Ending {
+    pub name: String,
+    pub icon: Option<Arc<std::path::Path>>,
+    pub targets: Vec<Target>,
+    pub phase: Phase,
+    pub opened: Instant,
+}
+
+#[derive(Debug, Clone)]
+pub enum Msg {
+    Id(Option<window::Id>),
+    Fx(Option<Arc<minice_glass::window_fx::WindowFx>>),
+    System(Box<minice_glass::System>),
+    Win(WinAction),
+    Drag,
+    ToggleMax,
+    Menu,
+    Resize(window::Direction),
+    Maximized(bool),
+    Event(Event),
+    Sample(Arc<Snapshot>),
+    Frame(Instant),
+    Tab(Tab),
+    Range(Range),
+    Sort(Column),
+    Search(String),
+    Select(Pick),
+    Toggle(Key),
+    ToggleProc(Target),
+    EndTask,
+    Confirm,
+    ForceQuit,
+    Cancel,
+    Poll(Instant),
+}
+
+pub struct Monitor {
+    glass: Glass,
+    id: Option<window::Id>,
+    size: Size,
+    tab: Tab,
+    tab_at: Instant,
+    pub(crate) snap: Option<Arc<Snapshot>>,
+    pub(crate) apps: Arc<Vec<App>>,
+    pub(crate) counts: Option<crate::data::procs::Counts>,
+    pub(crate) hist: History,
+    /// When the newest sample arrived (the charts glide from here).
+    sample_at: Instant,
+    pub(crate) threads: Vec<Tween>,
+    pub(crate) mem_apps: Tween,
+    pub(crate) mem_cache: Tween,
+    pub(crate) vram: Tween,
+    pub(crate) range: Range,
+    pub(crate) sort: Sort,
+    pub(crate) search: String,
+    pub(crate) selected: Option<Pick>,
+    pub(crate) expanded: HashSet<Key>,
+    pub(crate) collapsed: HashSet<Target>,
+    pub(crate) ending: Option<Ending>,
+    now: Instant,
+}
+
+impl Monitor {
+    pub fn boot(tab: Tab) -> (Monitor, Task<Msg>) {
+        let now = Instant::now();
+        DEMAND.store(tab.demand().to_u8(), Ordering::Relaxed);
+        let m = Monitor {
+            glass: Glass::new(),
+            id: None,
+            size: Size::new(1180.0, 740.0),
+            tab,
+            tab_at: now - TAB_FADE,
+            snap: None,
+            apps: Arc::new(Vec::new()),
+            counts: None,
+            hist: History::default(),
+            sample_at: now,
+            threads: Vec::new(),
+            mem_apps: Tween::new(0.0, EASE),
+            mem_cache: Tween::new(0.0, EASE),
+            vram: Tween::new(0.0, EASE),
+            range: Range::default(),
+            sort: Sort::default(),
+            search: String::new(),
+            selected: None,
+            expanded: HashSet::new(),
+            collapsed: HashSet::new(),
+            ending: None,
+            now,
+        };
+        (m, window::oldest().map(Msg::Id))
+    }
+
+    pub fn title(&self) -> String {
+        "Monitor".into()
+    }
+
+    /// 0..1: how far the charts have glided towards the newest sample.
+    pub(crate) fn glide(&self) -> f32 {
+        if motion::reduced() {
+            return 1.0;
+        }
+        (self.now.saturating_duration_since(self.sample_at).as_secs_f32() / GLIDE.as_secs_f32()).clamp(0.0, 1.0)
+    }
+
+    pub(crate) fn tokens(&self) -> &minice_glass::Tokens {
+        &self.glass.tokens
+    }
+
+    fn set_tab(&mut self, tab: Tab) {
+        if tab != self.tab {
+            self.tab = tab;
+            self.tab_at = Instant::now();
+            self.now = self.tab_at;
+            DEMAND.store(tab.demand().to_u8(), Ordering::Relaxed);
+        }
+    }
+
+    fn on_sample(&mut self, s: Arc<Snapshot>) {
+        let now = Instant::now();
+        self.now = now;
+        self.sample_at = now;
+        self.hist.push(&s);
+        if self.threads.len() != s.cpu.threads.len() {
+            self.threads = s.cpu.threads.iter().map(|v| Tween::new(*v, EASE)).collect();
+        } else {
+            for (t, v) in self.threads.iter_mut().zip(&s.cpu.threads) {
+                t.set(*v, now);
+            }
+        }
+        let total = s.mem.total.max(1) as f32;
+        self.mem_apps.set(s.mem.apps as f32 / total, now);
+        self.mem_cache.set(s.mem.cache as f32 / total, now);
+        if let Some(g) = &s.gpu {
+            let r = &g.reading;
+            if let (Some(u), Some(t)) = (r.vram_used, r.vram_total) {
+                self.vram.set(u as f32 / t.max(1) as f32, now);
+            }
+        }
+        if let Some(apps) = &s.apps {
+            self.apps = apps.clone();
+            self.counts = s.counts;
+            self.prune();
+        }
+        self.snap = Some(s);
+    }
+
+    /// Forget selection and tree state for apps and processes that are gone.
+    fn prune(&mut self) {
+        let keys: HashSet<&Key> = self.apps.iter().map(|a| &a.key).collect();
+        self.expanded.retain(|k| keys.contains(k));
+        if let Some(sel) = &self.selected {
+            let alive = match sel {
+                Pick::App(k) => keys.contains(k),
+                Pick::Proc(k, t) => self
+                    .apps
+                    .iter()
+                    .find(|a| &a.key == k)
+                    .is_some_and(|a| a.procs.iter().any(|p| p.pid == t.pid && p.start == t.start)),
+            };
+            if !alive {
+                self.selected = None;
+            }
+        }
+        if self.collapsed.len() > 4096 {
+            self.collapsed.clear();
+        }
+    }
+
+    /// What End task would end for the current selection: (name, icon, targets).
+    pub(crate) fn end_targets(&self) -> Option<(String, Option<Arc<std::path::Path>>, Vec<Target>)> {
+        let sel = self.selected.as_ref()?;
+        let app = self.apps.iter().find(|a| &a.key == sel.key())?;
+        match sel {
+            Pick::App(_) => Some((
+                app.name.clone(),
+                app.icon_path.clone(),
+                app.procs.iter().map(|p| Target { pid: p.pid, start: p.start }).collect(),
+            )),
+            Pick::Proc(_, t) => {
+                // The process and everything below it in the app's tree.
+                let mut set = vec![*t];
+                let mut i = 0;
+                while i < set.len() {
+                    let parent = set[i].pid;
+                    for p in &app.procs {
+                        let c = Target { pid: p.pid, start: p.start };
+                        if p.ppid == parent && !set.contains(&c) {
+                            set.push(c);
+                        }
+                    }
+                    i += 1;
+                }
+                let p = app.procs.iter().find(|p| p.pid == t.pid)?;
+                Some((crate::data::apps::process_label(p, app), app.icon_path.clone(), set))
+            }
+        }
+    }
+
+    fn animating(&self) -> bool {
+        let now = Instant::now();
+        let reduced = motion::reduced();
+        let tab = now.saturating_duration_since(self.tab_at) < TAB_FADE && !reduced;
+        let dialog = self.ending.as_ref().is_some_and(|e| now.saturating_duration_since(e.opened) < DIALOG_IN) && !reduced;
+        let glide = self.tab != Tab::Processes && !reduced && now.saturating_duration_since(self.sample_at) < GLIDE;
+        let tweens = self.tab == Tab::Overview && !reduced && now.saturating_duration_since(self.sample_at) < EASE;
+        tab || dialog || glide || tweens
+    }
+
+    pub fn update(&mut self, m: Msg) -> Task<Msg> {
+        let Some(id) = self.id else {
+            match m {
+                Msg::Id(Some(id)) => {
+                    self.id = Some(id);
+                    return minice_glass::attach(id, Msg::Fx);
+                }
+                Msg::Sample(s) => self.on_sample(s),
+                Msg::System(s) => self.set_system(*s),
+                _ => {}
+            }
+            return Task::none();
+        };
+        match m {
+            Msg::Id(_) => {}
+            Msg::Fx(fx) => self.glass.attach(fx),
+            Msg::System(s) => self.set_system(*s),
+            Msg::Win(a) => return minice_glass::window_action(id, a),
+            Msg::Drag => return window::drag(id),
+            Msg::ToggleMax => return window::toggle_maximize(id),
+            Msg::Menu => return window::show_system_menu(id),
+            Msg::Resize(d) => return window::drag_resize(id, d),
+            Msg::Maximized(m) => self.glass.set_maximized(m),
+            Msg::Event(e) => match e {
+                Event::Window(window::Event::Resized(s)) => {
+                    self.size = s;
+                    self.glass.resized(s);
+                    return window::is_maximized(id).map(Msg::Maximized);
+                }
+                Event::Window(window::Event::Focused) => self.glass.active = true,
+                Event::Window(window::Event::Unfocused) => self.glass.active = false,
+                Event::Keyboard(iced::keyboard::Event::KeyPressed { key, .. }) => {
+                    use iced::keyboard::{Key, key::Named};
+                    match key {
+                        Key::Named(Named::Escape) if self.ending.is_some() => self.ending = None,
+                        Key::Named(Named::Delete) if self.tab == Tab::Processes && self.ending.is_none() => {
+                            return self.update(Msg::EndTask);
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            },
+            Msg::Sample(s) => self.on_sample(s),
+            Msg::Frame(t) => self.now = t.max(self.now),
+            Msg::Tab(t) => self.set_tab(t),
+            Msg::Range(r) => {
+                self.range = r;
+                self.now = Instant::now();
+            }
+            Msg::Sort(c) => {
+                self.sort = if self.sort.by == c { Sort { by: c, desc: !self.sort.desc } } else { Sort { by: c, desc: c != Column::Name } };
+            }
+            Msg::Search(s) => self.search = s,
+            Msg::Select(p) => self.selected = Some(p),
+            Msg::Toggle(k) => {
+                if !self.expanded.remove(&k) {
+                    self.expanded.insert(k);
+                }
+            }
+            Msg::ToggleProc(t) => {
+                if !self.collapsed.remove(&t) {
+                    self.collapsed.insert(t);
+                }
+            }
+            Msg::EndTask => {
+                if let Some((name, icon, targets)) = self.end_targets() {
+                    self.ending = Some(Ending { name, icon, targets, phase: Phase::Confirm, opened: Instant::now() });
+                }
+            }
+            Msg::Confirm => {
+                if let Some(e) = &mut self.ending {
+                    kill::signal(&Root::system(), &e.targets, libc::SIGTERM);
+                    e.phase = Phase::Ending(Instant::now());
+                }
+            }
+            Msg::ForceQuit => {
+                if let Some(e) = &mut self.ending {
+                    kill::signal(&Root::system(), &e.targets, libc::SIGKILL);
+                    e.phase = Phase::Ending(Instant::now() - GRACE + Duration::from_millis(800));
+                }
+            }
+            Msg::Cancel => self.ending = None,
+            Msg::Poll(now) => {
+                if let Some(e) = &mut self.ending {
+                    if let Phase::Ending(since) = e.phase {
+                        let alive = kill::alive(&Root::system(), &e.targets);
+                        if alive.is_empty() {
+                            self.ending = None;
+                            self.selected = None;
+                        } else if now.saturating_duration_since(since) >= GRACE {
+                            e.targets = alive;
+                            e.phase = Phase::Stuck;
+                        }
+                    }
+                }
+            }
+        }
+        Task::none()
+    }
+
+    fn set_system(&mut self, s: minice_glass::System) {
+        self.glass.set_system(s);
+        motion::set_reduced(self.glass.system.reduced_motion());
+    }
+
+    pub fn view(&self) -> Element<'_, Msg> {
+        let t = &self.glass.tokens;
+        let g = &self.glass;
+        let tile = titlebar::app_tile(t, "silver", glyphs::CPU).into();
+        let left = titlebar::window_buttons(&g.plan.left, g.style, t, g.active, Msg::Win).into();
+        let right = titlebar::window_buttons(&g.plan.right, g.style, t, g.active, Msg::Win).into();
+        let mut controls: Vec<Element<'_, Msg>> = vec![parts::tabs(t, self.tab), iced::widget::Space::new().width(Length::Fill).into()];
+        match self.tab {
+            Tab::Processes => {
+                controls.push(processes::search(t, &self.search));
+                controls.push(processes::end_button(t, self.selected.is_some()));
+            }
+            Tab::History => controls.push(history::ranges(t, self.range)),
+            Tab::Overview => {}
+        }
+        let header = titlebar::arrange(&g.plan, tile, left, right, controls);
+
+        let body: Element<'_, Msg> = match self.tab {
+            Tab::Overview => overview::view(self, self.size.width - 28.0),
+            Tab::Processes => processes::view(self),
+            Tab::History => history::view(self),
+        };
+        // Tabs cross-fade 340 ms from 8 px lower: the new view slides up while
+        // a veil of the window colour over it clears.
+        let p = motion::progress(self.tab_at, TAB_FADE, self.now);
+        let shift = (1.0 - p) * 8.0;
+        let body = container(body).padding(iced::Padding { top: shift, right: 14.0, bottom: 14.0 - shift.min(14.0), left: 14.0 });
+        let body: Element<'_, Msg> = if p < 1.0 {
+            let veil = Color { a: (1.0 - p) * 0.9, ..t.bg };
+            stack![body, container(iced::widget::Space::new()).width(Length::Fill).height(Length::Fill).style(move |_| container::Style {
+                background: Some(veil.into()),
+                ..Default::default()
+            })]
+            .into()
+        } else {
+            body.into()
+        };
+        let content = column![frame::drag_region(header, Msg::Drag, Msg::ToggleMax, Some(Msg::Menu)), body];
+        let content: Element<'_, Msg> = match &self.ending {
+            Some(e) => stack![content, processes::dialog(t, e, self.now)].into(),
+            None => content.into(),
+        };
+        frame::glass_frame(content, g.frame_look(), Msg::Resize).into()
+    }
+
+    pub fn subscription(&self) -> Subscription<Msg> {
+        let mut subs = vec![
+            minice_glass::system::subscription().map(|s| Msg::System(Box::new(s))),
+            iced::event::listen().map(Msg::Event),
+            samples().map(Msg::Sample),
+        ];
+        if self.animating() {
+            // Short transitions at 60 fps; the slow glides need no more than 30.
+            let fast = Instant::now().saturating_duration_since(self.tab_at) < TAB_FADE || self.ending.is_some();
+            subs.push(minice_glass::frame_tick(if fast { 16 } else { 33 }).map(Msg::Frame));
+        }
+        if matches!(self.ending.as_ref().map(|e| &e.phase), Some(Phase::Ending(_))) {
+            subs.push(minice_glass::frame_tick(250).map(Msg::Poll));
+        }
+        Subscription::batch(subs)
+    }
+}
+
+/// Snapshots from the sampler thread, one per second.
+fn samples() -> Subscription<Arc<Snapshot>> {
+    Subscription::run(|| {
+        iced::stream::channel(2, async |mut out: iced::futures::channel::mpsc::Sender<Arc<Snapshot>>| {
+            use iced::futures::{SinkExt, StreamExt};
+            let (tx, mut rx) = iced::futures::channel::mpsc::unbounded::<Arc<Snapshot>>();
+            std::thread::spawn(move || {
+                let index = Arc::new(Index::load(&crate::data::desktop::application_dirs()));
+                let s = sampler::Sampler::new(Root::system(), index, crate::data::net::state_file());
+                sampler::spawn(s, Duration::from_secs(1), &DEMAND, move |snap| tx.unbounded_send(Arc::new(snap)).is_ok());
+            });
+            while let Some(s) = rx.next().await {
+                if out.send(s).await.is_err() {
+                    return;
+                }
+            }
+        })
+    })
+}
+
+pub fn run(tab: Tab) -> iced::Result {
+    if std::env::var_os("ICED_BACKEND").is_none() {
+        // SAFETY: first thing the UI does, before iced starts any threads.
+        unsafe { std::env::set_var("ICED_BACKEND", "tiny-skia") };
+    }
+    let app = iced::application(move || Monitor::boot(tab), Monitor::update, Monitor::view)
+        .title(Monitor::title)
+        .subscription(Monitor::subscription)
+        .style(|m: &Monitor, _| iced::theme::Style { background_color: Color::TRANSPARENT, text_color: m.glass.tokens.ink })
+        .default_font(minice_glass::fonts::SANS)
+        .window(window::Settings {
+            size: Size::new(1180.0, 740.0),
+            min_size: Some(Size::new(960.0, 620.0)),
+            decorations: false,
+            transparent: true,
+            platform_specific: window::settings::PlatformSpecific { application_id: "org.minice.Monitor".into(), ..Default::default() },
+            ..Default::default()
+        });
+    minice_glass::fonts::load(app).run()
+}

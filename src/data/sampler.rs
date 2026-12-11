@@ -8,7 +8,8 @@ use super::mem::{self, Memory, Zram};
 use super::net::{self, Counters, Kind, Today};
 use super::procs::{Counts, Detail, Table};
 use super::{Root, text};
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
@@ -85,7 +86,13 @@ pub struct Sampler {
     self_prev: Option<u64>,
     clk_tck: f64,
     last_table: Option<Instant>,
+    icon_theme: Option<String>,
+    icon_dirs: Vec<PathBuf>,
+    icons: HashMap<String, Option<Arc<Path>>>,
 }
+
+/// What the visible view needs, as [`Demand`] in a u8; the UI sets it.
+pub static DEMAND: AtomicU8 = AtomicU8::new(1);
 
 /// What the visible view needs from the process table, set by the UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,6 +145,11 @@ impl Sampler {
             index,
             self_prev: None,
             last_table: None,
+            icon_theme: std::env::var_os("HOME")
+                .and_then(|h| text::read(&PathBuf::from(h).join(".config/kdeglobals")))
+                .and_then(|k| super::desktop::kde_icon_theme(&k)),
+            icon_dirs: super::desktop::data_dirs(),
+            icons: HashMap::new(),
             clk_tck: if clk > 0 { clk as f64 } else { 100.0 },
         }
     }
@@ -195,7 +207,18 @@ impl Sampler {
                 let since = self.last_table.map(|l| now.duration_since(l).as_secs_f64()).unwrap_or(1.0);
                 self.last_table = Some(now);
                 let (procs, counts) = self.table.sample(since, self.cpus.len(), detail);
-                (Some(Arc::new(apps::group(procs, &self.index))), Some(counts))
+                let mut apps = apps::group(procs, &self.index);
+                for app in &mut apps {
+                    if let Some(name) = &app.icon {
+                        let (theme, dirs) = (self.icon_theme.as_deref(), &self.icon_dirs);
+                        app.icon_path = self
+                            .icons
+                            .entry(name.clone())
+                            .or_insert_with(|| super::desktop::find_icon(name, theme, dirs).map(Arc::from))
+                            .clone();
+                    }
+                }
+                (Some(Arc::new(apps)), Some(counts))
             }
             None => (None, None),
         };
@@ -285,7 +308,7 @@ pub fn local_day(secs_ago: i64) -> String {
 pub fn spawn(
     mut sampler: Sampler,
     period: Duration,
-    demand: Arc<AtomicU8>,
+    demand: &'static AtomicU8,
     mut sink: impl FnMut(Snapshot) -> bool + Send + 'static,
 ) -> std::thread::JoinHandle<()> {
     std::thread::Builder::new()

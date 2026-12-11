@@ -1,4 +1,7 @@
 mod data;
+mod format;
+mod history;
+mod ui;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,6 +17,32 @@ fn main() {
         };
         bench(secs, demand);
         return;
+    }
+    let mut tab = ui::Tab::Overview;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let value = match a.split_once('=') {
+            Some(("--tab", v)) => Some(v.to_string()),
+            _ if a == "--tab" => it.next().cloned(),
+            _ => None,
+        };
+        if a == "--help" || a == "-h" {
+            println!("minice-monitor [--tab overview|processes|history] [--bench SECONDS [all|top|none]]");
+            return;
+        }
+        if let Some(v) = value {
+            match ui::Tab::parse(&v) {
+                Some(t) => tab = t,
+                None => {
+                    eprintln!("minice-monitor: unknown tab '{v}' (overview, processes, history)");
+                    std::process::exit(2);
+                }
+            }
+        }
+    }
+    if let Err(e) = ui::run(tab) {
+        eprintln!("minice-monitor: {e}");
+        std::process::exit(1);
     }
 }
 

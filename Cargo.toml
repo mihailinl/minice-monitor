@@ -8,6 +8,8 @@ rust-version = "1.88"
 
 [dependencies]
 libc = "0.2"
+minice-glass = { path = "../minice-glass" }
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "thread-pool", "svg", "image", "canvas", "crisp", "wayland", "advanced"] }
 
 [dev-dependencies]
 
@@ -15,3 +17,9 @@ libc = "0.2"
 lto = "thin"
 codegen-units = 4
 strip = true
+
+# minice-glass needs these patches in the app's own manifest (see its vendor/README.md):
+# softbuffer keeps the alpha channel (translucent window), iced_tiny_skia draws like wgpu.
+[patch.crates-io]
+softbuffer = { path = "../minice-glass/vendor/softbuffer" }
+iced_tiny_skia = { path = "../minice-glass/vendor/iced_tiny_skia" }
