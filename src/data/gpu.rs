@@ -29,8 +29,36 @@ impl Reading {
     }
 }
 
+/// Where libdrm keeps AMD's marketing names by device and revision.
+pub const AMDGPU_IDS: &str = "/usr/share/libdrm/amdgpu.ids";
+
+/// Looks up `amdgpu.ids` ("7590,\tC0,\tAMD Radeon RX 9060 XT"): exact
+/// revision first, then any revision of the device.
+pub fn amdgpu_name(ids: &str, device: u16, revision: Option<u16>) -> Option<String> {
+    let mut any = None;
+    for line in ids.lines().filter(|l| !l.starts_with('#')) {
+        let mut f = line.splitn(3, ',').map(str::trim);
+        let (Some(d), Some(r), Some(name)) = (f.next(), f.next(), f.next()) else { continue };
+        if u16::from_str_radix(d, 16).ok() != Some(device) {
+            continue;
+        }
+        let name = name.strip_prefix("AMD ").unwrap_or(name).to_string();
+        if revision.is_some() && u16::from_str_radix(r, 16).ok() == revision {
+            return Some(name);
+        }
+        any.get_or_insert(name);
+    }
+    any
+}
+
 /// Finds the cards once; the name lookup reads pci.ids, which is slow.
+/// AMD cards are named from libdrm's `amdgpu.ids` when it has them: pci.ids
+/// often lists several cards for one chip ("Radeon RX 9050 / 9060 XT").
 pub fn find_cards(root: &Root, pci_ids: &[PathBuf]) -> Vec<Card> {
+    find_cards_with(root, pci_ids, Path::new(AMDGPU_IDS))
+}
+
+pub fn find_cards_with(root: &Root, pci_ids: &[PathBuf], amdgpu_ids: &Path) -> Vec<Card> {
     let Ok(rd) = std::fs::read_dir(root.sys("class/drm")) else { return Vec::new() };
     let mut names: Vec<String> = rd
         .flatten()
@@ -39,6 +67,7 @@ pub fn find_cards(root: &Root, pci_ids: &[PathBuf]) -> Vec<Card> {
         .collect();
     names.sort();
     let ids = pci_ids.iter().find_map(|p| text::read(p)).unwrap_or_default();
+    let amd_ids = text::read(amdgpu_ids).unwrap_or_default();
     let mut cards = Vec::new();
     for n in names {
         let device = root.sys(&format!("class/drm/{n}/device"));
@@ -50,6 +79,10 @@ pub fn find_cards(root: &Root, pci_ids: &[PathBuf]) -> Vec<Card> {
         let name = text::read(&device.join("product_name"))
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
+            .or_else(|| {
+                let rev = hex(&device.join("revision"));
+                dev.filter(|_| vendor == 0x1002).and_then(|d| amdgpu_name(&amd_ids, d, rev))
+            })
             .or_else(|| dev.and_then(|d| pci_name(&ids, vendor, d, sub_vendor.zip(sub_dev))))
             .unwrap_or_else(|| vendor_name(vendor).to_string());
         let pdev = std::fs::canonicalize(&device)
@@ -183,7 +216,7 @@ mod tests {
         amd_card(&t);
         let ids = t.dir.join("pci.ids");
         std::fs::write(&ids, IDS).unwrap();
-        let cards = find_cards(&t.root(), &[t.dir.join("missing.ids"), ids]);
+        let cards = find_cards_with(&t.root(), &[t.dir.join("missing.ids"), ids], &t.dir.join("no-amdgpu.ids"));
         assert_eq!(cards.len(), 1, "connectors and render nodes are not cards");
         assert_eq!(cards[0].name, "Radeon RX 9060 XT");
         let r = read(&cards[0]);
@@ -195,10 +228,26 @@ mod tests {
     }
 
     #[test]
+    fn amdgpu_ids_beat_ambiguous_pci_ids() {
+        let amd = "# List\n7590,\tC0,\tAMD Radeon RX 9060 XT\n7590,\tC7,\tAMD Radeon RX 9060\n";
+        assert_eq!(amdgpu_name(amd, 0x7590, Some(0xc7)).as_deref(), Some("Radeon RX 9060"));
+        assert_eq!(amdgpu_name(amd, 0x7590, Some(0xff)).as_deref(), Some("Radeon RX 9060 XT"), "unknown revision: first entry");
+        assert_eq!(amdgpu_name(amd, 0x1234, None), None);
+        let t = Tree::new("gpu-amdids");
+        amd_card(&t);
+        t.file("sys/class/drm/card1/device/revision", "0xc0\n");
+        let (ids, amd_path) = (t.dir.join("pci.ids"), t.dir.join("amdgpu.ids"));
+        std::fs::write(&ids, IDS.replace("[Radeon RX 9060 XT]", "[Radeon RX 9050 / 9060 XT]")).unwrap();
+        std::fs::write(&amd_path, amd).unwrap();
+        assert_eq!(find_cards_with(&t.root(), &[ids.clone()], &amd_path)[0].name, "Radeon RX 9060 XT");
+        assert_eq!(find_cards_with(&t.root(), &[ids], &t.dir.join("none"))[0].name, "Radeon RX 9050 / 9060 XT");
+    }
+
+    #[test]
     fn card_without_metrics_is_not_useful() {
         let t = Tree::new("gpu-nv");
         t.file("sys/class/drm/card0/device/vendor", "0x10de\n");
-        let cards = find_cards(&t.root(), &[]);
+        let cards = find_cards_with(&t.root(), &[], &t.dir.join("none"));
         assert_eq!(cards[0].name, "NVIDIA");
         assert!(!read(&cards[0]).is_useful());
     }
