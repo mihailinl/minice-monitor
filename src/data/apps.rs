@@ -165,7 +165,14 @@ fn terminal_command(i: usize, procs: &[Process], by_pid: &HashMap<u32, usize>, i
         }
         let parent_is_terminal = by_pid.get(&shell.ppid).is_some_and(|&t| is_terminal(&procs[t], index));
         if parent_is_terminal {
-            return Some(chain[k - 1]);
+            // Skip shells started from the shell (fish in bash): the command is
+            // the first program below them; a nested shell itself stays with
+            // its terminal.
+            let mut j = k - 1;
+            while j > 0 && is_shell(&procs[chain[j]]) {
+                j -= 1;
+            }
+            return (!is_shell(&procs[chain[j]])).then_some(chain[j]);
         }
     }
     None
@@ -187,8 +194,30 @@ fn display(key: &Key, leader: &Process, index: &Index) -> (String, Option<String
         .or_else(|| known_name(&leader.comm))
         .map(str::to_string)
         .or_else(|| entry.map(|e| e.name.clone()))
-        .unwrap_or_else(|| leader.comm.clone());
+        .unwrap_or_else(|| program_name(leader));
     (name, icon)
+}
+
+const INTERPRETERS: &[&str] = &["python", "python2", "python3", "node", "perl", "ruby", "bun", "deno", "lua", "php"];
+
+/// The name a person knows a process by: the script for an interpreter
+/// ("python3 monitor.py" -> "monitor.py"), the full executable name when the
+/// kernel's 15-character `comm` cut it ("dbus-run-sessio" -> "dbus-run-session"),
+/// else `comm`.
+pub fn program_name(p: &Process) -> String {
+    let base = p.comm.split(['.']).next().unwrap_or(&p.comm);
+    let interp = INTERPRETERS.contains(&p.comm.as_str()) || (base.starts_with("python") && base[6..].bytes().all(|b| b.is_ascii_digit()));
+    if interp {
+        if let Some(script) = p.fixed.cmdline.iter().skip(1).find(|a| !a.starts_with('-')) {
+            if let Some(name) = std::path::Path::new(script).file_name() {
+                return name.to_string_lossy().into_owned();
+            }
+        }
+    }
+    match &p.fixed.exe {
+        Some(exe) if p.comm.len() >= 15 && exe.starts_with(&p.comm) => exe.clone(),
+        _ => p.comm.clone(),
+    }
 }
 
 /// Groups processes into apps. Order is by key; the caller sorts.
@@ -229,8 +258,8 @@ pub fn group(procs: Vec<Process>, index: &Index) -> Vec<App> {
 pub fn process_label(p: &Process, app: &App) -> String {
     let is_root = !app.procs.iter().any(|o| o.pid == p.ppid);
     match (&app.key, is_root, &p.fixed.cwd) {
-        (Key::Command(_), true, Some(cwd)) if !cwd.is_empty() && cwd != "/" => format!("{} · {}", p.comm, cwd),
-        _ => p.comm.clone(),
+        (Key::Command(_), true, Some(cwd)) if !cwd.is_empty() && cwd != "/" => format!("{} · {}", program_name(p), cwd),
+        _ => program_name(p),
     }
 }
 
@@ -392,6 +421,10 @@ mod tests {
             p(300, 1, "konsole", &term2, 0.0),
             p(301, 300, "bash", &term2, 0.0),
             p(302, 301, "claude", &term2, 0.1),
+            p(310, 300, "bash", &term2, 0.0),
+            p(311, 310, "fish", &term2, 0.0),
+            p(312, 311, "cargo", &term2, 0.2),
+            p(313, 312, "rustc", &term2, 0.4),
             p(400, 1, "daemon", "/system.slice/foo.service", 0.0),
             p(500, 1, "orphan", "/user.slice/user-1000.slice/session-2.scope/x", 0.0),
             p(501, 500, "child", "/user.slice/user-1000.slice/session-2.scope/x", 0.0),
@@ -409,6 +442,10 @@ mod tests {
         let k = find(&Key::Unit("app-org.kde.konsole-77.scope".into()));
         assert_eq!((k.name.as_str(), k.procs.len()), ("Konsole", 2), "terminal keeps itself and its shell");
         assert_eq!(find(&Key::Unit("foo.service".into())).procs.len(), 1);
+        let cargo = find(&Key::Command("cargo".into()));
+        assert_eq!(cargo.procs.iter().map(|p| p.pid).collect::<Vec<_>>(), vec![312, 313], "nested shells are skipped");
+        let k2 = find(&Key::Unit("app-org.kde.konsole-88.scope".into()));
+        assert_eq!(k2.procs.iter().map(|p| p.pid).collect::<Vec<_>>(), vec![300, 301, 310, 311], "shells stay with the terminal");
         let t = find(&Key::Tree(500, 500));
         assert_eq!(t.procs.len(), 2);
         assert_eq!(t.name, "orphan");
@@ -416,6 +453,19 @@ mod tests {
 
     fn by_cpu(a: &Process, b: &Process) -> Ordering {
         b.cpu.partial_cmp(&a.cpu).unwrap().then(a.pid.cmp(&b.pid))
+    }
+
+    #[test]
+    fn program_names() {
+        let mut py = p(1, 0, "python3", "/x", 0.0);
+        Arc::get_mut(&mut py.fixed).unwrap().cmdline = vec!["python3".into(), "-u".into(), "/opt/tools/sync.py".into()];
+        assert_eq!(program_name(&py), "sync.py");
+        let mut d = p(2, 0, "dbus-run-sessio", "/x", 0.0);
+        Arc::get_mut(&mut d.fixed).unwrap().exe = Some("dbus-run-session".into());
+        assert_eq!(program_name(&d), "dbus-run-session");
+        let mut short = p(3, 0, "bash", "/x", 0.0);
+        Arc::get_mut(&mut short.fixed).unwrap().exe = Some("bash5".into());
+        assert_eq!(program_name(&short), "bash", "comm wins when it was not cut");
     }
 
     #[test]

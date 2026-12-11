@@ -47,8 +47,9 @@ pub fn parse(id: &str, text: &str) -> Option<Entry> {
     if hidden || e.name.is_empty() {
         return None;
     }
-    if e.exec.as_deref().is_none_or(|x| matches!(x, "flatpak" | "env" | "sh" | "bash")) {
-        e.exec = try_exec.or(e.exec);
+    let wrapper = |x: &str| matches!(x, "flatpak" | "env" | "sh" | "bash" | "dash" | "zsh" | "fish" | "python3" | "python");
+    if e.exec.as_deref().is_none_or(wrapper) {
+        e.exec = try_exec.filter(|x| !wrapper(x));
     }
     Some(e)
 }
@@ -230,6 +231,9 @@ Exec=konsole\nCategories=Qt;KDE;System;TerminalEmulator;\n\n[Desktop Action NewW
         assert!(e.terminal_emulator);
         assert!(parse("x", "[Desktop Entry]\nType=Link\nName=X\n").is_none());
         assert!(parse("x", "[Desktop Entry]\nName=X\nHidden=true\n").is_none());
+        // A shell wrapper is not the program: it must not claim every `sh`.
+        let w = parse("scrcpy", "[Desktop Entry]\nName=scrcpy\nExec=sh -c \"scrcpy\"\n").unwrap();
+        assert_eq!(w.exec, None);
     }
 
     #[test]
