@@ -228,10 +228,14 @@ pub fn program_name(p: &Process) -> String {
     {
         return name.to_string_lossy().into_owned();
     }
-    match &p.fixed.exe {
-        Some(exe) if p.comm.len() >= 15 && exe.starts_with(&p.comm) => exe.clone(),
-        _ => p.comm.clone(),
+    if p.comm.len() >= 15 {
+        // The exe link of another user's process is not readable; argv[0] is.
+        let argv0 = p.fixed.cmdline.first().and_then(|a| std::path::Path::new(a).file_name()).map(|f| f.to_string_lossy().into_owned());
+        if let Some(full) = p.fixed.exe.clone().into_iter().chain(argv0).find(|n| n.starts_with(&p.comm)) {
+            return full;
+        }
     }
+    p.comm.clone()
 }
 
 /// The process that stands for an app (its PID, its name): the root with the
@@ -526,6 +530,9 @@ mod tests {
         let mut short = p(3, 0, "bash", "/x", 0.0);
         Arc::get_mut(&mut short.fixed).unwrap().exe = Some("bash5".into());
         assert_eq!(program_name(&short), "bash", "comm wins when it was not cut");
+        let mut other = p(4, 0, "dbus-broker-lau", "/x", 0.0);
+        Arc::get_mut(&mut other.fixed).unwrap().cmdline = vec!["/usr/bin/dbus-broker-launch".into(), "--scope".into()];
+        assert_eq!(program_name(&other), "dbus-broker-launch", "argv[0] when exe is unreadable");
     }
 
     #[test]

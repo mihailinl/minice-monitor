@@ -104,7 +104,8 @@ pub fn nice_ceil(v: f64) -> f64 {
 /// A round axis maximum for a rate in bytes/s, round in the unit it is shown
 /// in: 500 KB/s, 1 MB/s, 2 MB/s, 5 MB/s, 10 MB/s…
 pub fn nice_rate_ceil(bps: f64) -> f64 {
-    if bps > KB * 1000.0 { nice_ceil(bps / MB) * MB } else { nice_ceil(bps / KB) * KB }
+    // Above 500 KB/s the next round step is 1 MB/s, not "1000 KB/s".
+    if bps > KB * 500.0 { nice_ceil(bps / MB) * MB } else { nice_ceil(bps / KB) * KB }
 }
 
 #[cfg(test)]
@@ -152,5 +153,6 @@ mod tests {
         assert_eq!(nice_ceil(4.2e3), 5e3);
         assert_eq!(nice_rate_ceil(1.4 * MB), 2.0 * MB);
         assert_eq!(nice_rate_ceil(300.0 * KB), 500.0 * KB);
+        assert_eq!(nice_rate_ceil(700.0 * KB), MB);
     }
 }
