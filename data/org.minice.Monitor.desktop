@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Name=Minice Monitor
+GenericName=System Monitor
+Comment=See and end what runs on this computer
+Exec=minice-monitor
+Icon=utilities-system-monitor
+Terminal=false
+Categories=System;Monitor;
+Keywords=task;manager;process;cpu;memory;gpu;
+StartupWMClass=org.minice.Monitor
+Actions=Processes;History;
+
+[Desktop Action Processes]
+Name=Processes
+Exec=minice-monitor --tab processes
+
+[Desktop Action History]
+Name=History
+Exec=minice-monitor --tab history

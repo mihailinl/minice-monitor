@@ -1,0 +1,17 @@
+[package]
+name = "minice-monitor"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "A system monitor and task manager in the Minice glass style"
+rust-version = "1.88"
+
+[dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
