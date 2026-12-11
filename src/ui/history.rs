@@ -105,10 +105,10 @@ fn card<'a>(m: &'a Monitor, t: &Tokens, title: &'static str, specs: Vec<Spec<'a>
     let (_, filled) = specs[0].series.buckets(step, 1, m.hist.seq);
     let glide = if !m.moving() { 1.0 } else { ((filled as f32 - 1.0) + m.glide()) / step as f32 };
     let chart = Chart { lines, max, slots: points, glide: glide.clamp(0.0, 1.0), grid: vec![0.5, 1.0], grid_color: t.white(0.07) };
-    let small = |s: String| text(s).size(11).color(t.muted);
+    let small = |s: String| text(s).size(11).color(t.muted).wrapping(text::Wrapping::None);
     let yaxis = column![small(ylabels[0].clone()), Space::new().height(Length::Fill), small(ylabels[1].clone()), Space::new().height(Length::Fill), small("0".into())]
         .align_x(Alignment::End)
-        .width(44)
+        .width(52)
         .height(Length::Fill);
     let plot = column![
         canvas(chart).width(Length::Fill).height(Length::Fill),

@@ -23,7 +23,7 @@ pub fn segmented<'a, T: Copy + PartialEq + 'a>(
     for (value, label) in items.iter().copied() {
         let on_it = value == chosen;
         let (ink, muted, white14, top, bottom) = (t.ink, t.muted, t.white(0.14), t.white(0.3), t.white(0.14));
-        let b = button(text(label).size(font_size).font(fonts::MEDIUM).color(if on_it { ink } else { muted }))
+        let b = button(container(text(label).size(font_size).font(fonts::MEDIUM).color(if on_it { ink } else { muted })).center_y(28))
             .height(28)
             .padding([0.0, pad_x])
             .on_press(on(value))
