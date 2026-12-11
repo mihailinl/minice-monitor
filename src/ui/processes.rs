@@ -373,7 +373,7 @@ pub fn dialog<'a>(t: &Tokens, e: &Ending, now: Instant) -> Element<'a, Msg> {
     let busy = matches!(e.phase, Phase::Ending(_));
     let (field, ink, danger) = (t.field, t.ink, t.danger);
     let white12 = t.white(0.12);
-    let cancel = button(text("Cancel").size(14).font(fonts::MEDIUM).color(ink))
+    let cancel = button(container(text("Cancel").size(14).font(fonts::MEDIUM).color(ink)).center_y(36))
         .height(36)
         .padding([0, 16])
         .on_press(Msg::Cancel)

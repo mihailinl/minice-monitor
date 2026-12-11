@@ -113,9 +113,8 @@ pub fn app_tile<'a>(t: &Tokens, icon: Option<&Path>, fallback: &'static str, siz
 /// nothing at no load), at least `min_width` wide (48 CPU, 60 memory).
 pub fn plate<'a>(t: &Tokens, label: String, heat: f32, min_width: f32) -> Element<'a, Msg> {
     let bg = if heat <= 0.0 { Color::TRANSPARENT } else { t.accent_at((0.08 + 0.42 * heat.min(1.0)).min(0.5)) };
-    // Geist digits at 13 px are about 7.2 px wide; the plate grows with its text.
-    let width = min_width.max(label.chars().count() as f32 * 7.4 + 16.0);
-    container(text(label).size(LABEL).color(t.ink))
+    let width = min_width.max(text_width_13(&label) + 16.0);
+    container(text(label).size(LABEL).color(t.ink).wrapping(text::Wrapping::None))
         .padding([3, 8])
         .width(width)
         .align_x(iced::alignment::Horizontal::Right)
@@ -125,6 +124,20 @@ pub fn plate<'a>(t: &Tokens, label: String, heat: f32, min_width: f32) -> Elemen
             ..Default::default()
         })
         .into()
+}
+
+/// Width of short numeric labels in Geist 13 px, a little generous, so a
+/// plate can grow with its text (iced lays out no "min-width").
+pub fn text_width_13(s: &str) -> f32 {
+    s.chars()
+        .map(|c| match c {
+            '0'..='9' => 7.8,
+            '.' | ',' | ' ' => 3.8,
+            '%' | 'M' => 11.5,
+            'G' | 'K' | 'B' => 9.2,
+            _ => 8.5,
+        })
+        .sum()
 }
 
 /// A legend swatch: a 14 × 2 line, solid or dashed.

@@ -174,8 +174,10 @@ impl Monitor {
     pub fn boot(tab: Tab) -> (Monitor, Task<Msg>) {
         let now = Instant::now();
         DEMAND.store(tab.demand().to_u8(), Ordering::Relaxed);
+        let mut glass = Glass::new();
+        glass.resized(Size::new(1180.0, 740.0));
         let m = Monitor {
-            glass: Glass::new(),
+            glass,
             id: None,
             size: Size::new(1180.0, 740.0),
             tab,
@@ -318,6 +320,8 @@ impl Monitor {
     }
 
     pub fn update(&mut self, m: Msg) -> Task<Msg> {
+        // Every view draws at the time of its last update.
+        self.now = Instant::now();
         let Some(id) = self.id else {
             match m {
                 Msg::Id(Some(id)) => {
@@ -326,6 +330,12 @@ impl Monitor {
                 }
                 Msg::Sample(s) => self.on_sample(s),
                 Msg::System(s) => self.set_system(*s),
+                // The first configure comes before the window id: keep the size,
+                // or the blur region would stay empty until the next resize.
+                Msg::Event(Event::Window(window::Event::Resized(s))) => {
+                    self.size = s;
+                    self.glass.resized(s);
+                }
                 _ => {}
             }
             return Task::none();
@@ -361,7 +371,7 @@ impl Monitor {
                 _ => {}
             },
             Msg::Sample(s) => self.on_sample(s),
-            Msg::Frame(t) => self.now = t.max(self.now),
+            Msg::Frame(_) => {}
             Msg::Tab(t) => self.set_tab(t),
             Msg::Range(r) => {
                 self.range = r;
