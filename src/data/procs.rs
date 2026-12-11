@@ -125,8 +125,14 @@ pub fn parse_cgroup(s: &str) -> String {
     s.lines().find_map(|l| l.strip_prefix("0::")).unwrap_or("").trim().to_string()
 }
 
+/// Arguments of `/proc/<pid>/cmdline` (the first 32). Programs that rewrite
+/// their title (Chromium, Electron) leave one string with spaces: split that.
 pub fn parse_cmdline(raw: &[u8]) -> Vec<String> {
-    raw.split(|b| *b == 0).filter(|a| !a.is_empty()).take(16).map(|a| String::from_utf8_lossy(a).into_owned()).collect()
+    let args: Vec<String> = raw.split(|b| *b == 0).filter(|a| !a.is_empty()).take(32).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
+    match args.as_slice() {
+        [one] if one.contains(' ') => one.split_whitespace().take(32).map(String::from).collect(),
+        _ => args,
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -478,6 +484,9 @@ mod tests {
         assert_eq!(parse_io("rchar: 9\nwchar: 9\nread_bytes: 4096\nwrite_bytes: 8192\ncancelled_write_bytes: 0\n"), Some(12288));
         assert_eq!(parse_cgroup("0::/user.slice/app.slice/app-x.scope\n"), "/user.slice/app.slice/app-x.scope");
         assert_eq!(parse_cmdline(b"/usr/bin/cargo\0build\0--release\0"), vec!["/usr/bin/cargo", "build", "--release"]);
+        // A rewritten title is one string padded with NULs.
+        assert_eq!(parse_cmdline(b"/opt/brave/brave --type=renderer --lang=en\0\0\0"), vec!["/opt/brave/brave", "--type=renderer", "--lang=en"]);
+        assert_eq!(parse_cmdline(b"/opt/My App/app\0--x\0"), vec!["/opt/My App/app", "--x"], "a path with a space stays whole");
     }
 
     #[test]
