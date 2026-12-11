@@ -28,8 +28,8 @@
    Done here: caches for grid/bars/card edge, 12.5 fps glides, slower bg table. With the kit fix simulated
    (~/buildfs/tmp/mm-diag copy): Overview 5.4 % focused / 0.56 % bg. wgpu: 3.4 % / 0.36 % but 96 MB, washed alpha.
 2. [x] Single instance (D-Bus org.minice.Monitor, 67d4c9a): second launch raises the window and switches tab.
-3. [ ] Stock dark Breeze check; End task button clipped at the top — align with search field.
-4. [ ] Public README (screenshots) + install.sh / uninstall.sh (~/.local).
+3. [x] Stock dark Breeze check; End task button clipped at the top — align with search field.
+4. [x] Public README (screenshots) + install.sh / uninstall.sh (~/.local).
 
 ## Notes
 - Kit requests filed in ~/dev/minice-glass/REQUESTS.md (damage cost, image tile, glass-watch wakeups, blur-before-resize).

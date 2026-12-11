@@ -1,75 +1,89 @@
 # Minice Monitor
 
-A system monitor and task manager for Linux in the Minice glass style: a translucent window
-blurred by the compositor, colours taken live from the desktop, and three views.
+A system monitor and task manager for Linux desktops, written in Rust with
+[iced](https://iced.rs). Its window is see-through glass blurred by the compositor, and its
+colours follow your desktop's colour scheme and accent as they change.
 
-- **Overview**: CPU with a 60-second chart and every thread as a bar, split into the two core
-  groups of an X3D Ryzen (3D V-Cache and Frequency, found from the L3 cache size; one group on
-  other CPUs); memory with apps / cache / free and zram; the GPU (AMD through sysfs; a GPU it
-  cannot read is left out); network; the six busiest apps.
-- **Processes**: apps rather than raw processes ("Brave (14)"), each with its process tree.
-  Sort by any column, search by name or PID, End task (asks first; if the app is still running
-  after three seconds it offers Force quit).
+![Overview](docs/screenshots/overview.jpg)
+
+## What it shows
+
+- **Overview**: the processor with a one-minute chart and a bar for every thread. On X3D
+  Ryzen chips the threads are split into the 3D V-Cache and Frequency groups, found from
+  each core's L3 cache size. Also memory (apps, cache, free, zram), the graphics card
+  (AMD, read from sysfs), network traffic with today's totals, and the six busiest apps.
+- **Processes**: apps rather than loose processes ("Brave (30)"). Each app opens into its
+  process tree. You can sort by any column and search by name or PID. **End task** asks
+  first. If the app is still running three seconds later, it offers **Force quit**.
 - **History**: CPU, memory and network over the last 1, 5 or 30 minutes.
 
-It reads only `/proc`, `/sys` and `.desktop` files. It sends nothing anywhere.
+| Processes | History |
+|---|---|
+| ![Processes](docs/screenshots/processes.jpg) | ![History](docs/screenshots/history.jpg) |
 
-## Build
+On a desktop without the Minice theme it uses that desktop's own colours. This is stock
+Plasma with Breeze Dark:
 
-Rust 1.88 or newer. The shared look lives in [minice-glass](../minice-glass), which must be
-checked out next to this repository:
+![Breeze Dark](docs/screenshots/breeze-dark.jpg)
 
-```
-dev/
-  minice-glass/
-  minice-monitor/
+It reads only `/proc`, `/sys` and `.desktop` files, and it sends nothing anywhere.
+
+## Requirements
+
+- Linux with a Wayland compositor. The blur works on KDE Plasma 6 and on compositors with
+  `ext-background-effect-v1`. Where blur is missing, the window is drawn opaque.
+- Rust 1.88 or newer.
+- minice-glass, the shared look of the Minice apps, checked out next to this repository
+  (`../minice-glass`).
+
+## Build and install
+
+```sh
+# minice-glass and minice-monitor side by side in one folder
+cd minice-monitor
+./install.sh            # builds and installs into ~/.local (binary, menu entry, icon)
 ```
 
-```
-cargo build --release
-```
-
-## Install
-
-```
-install -Dm755 target/release/minice-monitor ~/.local/bin/minice-monitor
-install -Dm644 data/org.minice.Monitor.desktop ~/.local/share/applications/org.minice.Monitor.desktop
-```
+`./uninstall.sh` removes the same files. `./uninstall.sh --purge` also deletes the small
+state file that holds today's network totals. To build without installing, run
+`cargo build --release`.
 
 ## Use
 
+```sh
+minice-monitor                  # Overview
+minice-monitor --tab processes  # overview, processes or history
 ```
-minice-monitor                    # Overview
-minice-monitor --tab processes    # open on a tab: overview, processes, history
-minice-monitor --bench 30 [all|top|none]   # sample without a window, print its own CPU cost
-```
 
-Keys: <kbd>Delete</kbd> ends the selected app (asks first), <kbd>Esc</kbd> closes the dialog.
+Only one window runs at a time. Starting it again brings the existing window forward and
+switches it to the tab you asked for. Keys: <kbd>Delete</kbd> ends the selected app (it
+asks first); <kbd>Esc</kbd> closes the dialog.
 
-Environment, for tests: `MINICE_GLASS=0` (opaque window), `MINICE_REDUCED_MOTION=1`,
-`MINICE_BUTTONS=auto|minice|circles` (see minice-glass).
+End task is offered only for your own processes. A system service shows its numbers, but
+the monitor cannot stop it.
 
-## How it stays light
+## How light it is
 
-Sampling runs once a second on its own thread at a lower priority. The `/proc` files read every
-second stay open and are re-read with one call each; kernel threads are skipped. The process table
-is read every second only while Processes is on screen (every second second for Overview's top
-list, never for History), and half as often again while the window is in the background. Charts
-glide and bars ease only while the window is focused; in the background the window repaints once
-every two seconds.
+Sampling runs once a second on a low-priority thread. The `/proc` files read every second
+stay open, so each one costs a single read. The process list is read only while a view
+shows it. Charts glide only while the window has focus. In the background it reads
+processes less often and repaints every two seconds.
 
-Measured on a Ryzen 9 9950X3D with about 660 processes and 6,700 threads, the window in the
-background: 0.8–1.4 % of one core depending on the tab, about 35 MB resident.
+For developers: `minice-monitor --bench 30 [all|top|none]` samples without a window and
+prints the cost of sampling.
 
-## Layout
+## Layout of the code
 
 | Path | What |
 |---|---|
-| `src/data/` | Everything read from the system, no UI: `cpu`, `mem`, `gpu`, `net`, `procs` (per-process table), `apps` (grouping into apps, process trees), `desktop` (names and icons), `kill` (End task), `sampler` (one snapshot per tick, worker thread). Each reader takes a `Root`, so tests run on fixture trees. |
-| `src/history.rs` | 30 minutes of samples and the bucketing the charts use. |
-| `src/format.rs` | How numbers read on screen. |
-| `src/ui/` | The window (iced 0.14 on minice-glass): `overview`, `processes`, `history`, `chart` (gliding charts), `bars`, `card`, `parts`. |
+| `src/data/` | Reading the system, with no UI: `cpu`, `mem`, `gpu`, `net`, `procs`, `apps` (grouping, process trees), `desktop` (names, icons), `kill` (End task), `sampler`. Every reader takes a `Root`, so tests run on fixture trees. |
+| `src/history.rs`, `src/format.rs` | 30 minutes of samples; how numbers read. |
+| `src/single.rs` | One window per session (D-Bus name `org.minice.Monitor`). |
+| `src/ui/` | The window: `overview`, `processes`, `history`, gliding `chart`, `bars`, `card`, `activate` (raising the window). |
+
+`cargo test` runs the unit tests. The End task tests signal only `sleep` processes the
+tests start themselves.
 
 ## Licence
 
-MIT.
+MIT, see [LICENSE](LICENSE).
