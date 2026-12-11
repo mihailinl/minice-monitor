@@ -298,12 +298,9 @@ impl Monitor {
     pub(crate) fn end_targets(&self) -> Option<(String, Option<Arc<std::path::Path>>, Vec<Target>)> {
         let sel = self.selected.as_ref()?;
         let app = self.apps.iter().find(|a| &a.key == sel.key())?;
-        match sel {
-            Pick::App(_) => Some((
-                app.name.clone(),
-                app.icon_path.clone(),
-                app.procs.iter().map(|p| Target { pid: p.pid, start: p.start }).collect(),
-            )),
+        let me = kill::my_uid();
+        let out = match sel {
+            Pick::App(_) => Some((app.name.clone(), app.icon_path.clone(), kill::own_targets(&app.procs, me))),
             Pick::Proc(_, t) => {
                 // The process and everything below it in the app's tree.
                 let mut set = vec![*t];
@@ -319,9 +316,11 @@ impl Monitor {
                     i += 1;
                 }
                 let p = app.procs.iter().find(|p| p.pid == t.pid)?;
+                let set = kill::own_targets(app.procs.iter().filter(|p| set.contains(&Target { pid: p.pid, start: p.start })), me);
                 Some((crate::data::apps::process_label(p, app), app.icon_path.clone(), set))
             }
-        }
+        };
+        out.filter(|(_, _, targets)| !targets.is_empty())
     }
 
     fn animating(&self) -> bool {
@@ -448,8 +447,8 @@ impl Monitor {
             }
             Msg::Cancel => self.ending = None,
             Msg::Poll(now) => {
-                if let Some(e) = &mut self.ending {
-                    if let Phase::Ending(since) = e.phase {
+                if let Some(e) = &mut self.ending
+                    && let Phase::Ending(since) = e.phase {
                         let alive = kill::alive(&Root::system(), &e.targets);
                         if alive.is_empty() {
                             self.ending = None;
@@ -459,7 +458,6 @@ impl Monitor {
                             e.phase = Phase::Stuck;
                         }
                     }
-                }
             }
         }
         Task::none()
@@ -480,7 +478,7 @@ impl Monitor {
         match self.tab {
             Tab::Processes => {
                 controls.push(processes::search(t, &self.search));
-                controls.push(processes::end_button(t, self.selected.is_some()));
+                controls.push(processes::end_button(t, self.end_targets().is_some()));
             }
             Tab::History => controls.push(history::ranges(t, self.range)),
             Tab::Overview => {}

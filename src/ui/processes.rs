@@ -452,13 +452,11 @@ mod tests {
             ppid: 1,
             comm: comm.into(),
             start: pid as u64,
-            threads: 1,
             fixed: Arc::new(Fixed::default()),
             cpu,
             mem: pid as u64,
             disk_bps: 0.0,
             gpu: 0.0,
-            vram: 0,
         }
     }
 
@@ -481,7 +479,7 @@ mod tests {
     fn sort_and_search() {
         let a = app("Brave", 0.3, vec![proc(10, "brave", 0.3)]);
         let b = app("cargo", 0.5, vec![proc(20, "rustc", 0.5)]);
-        let mut v = vec![&a, &b];
+        let mut v = [&a, &b];
         v.sort_by(|x, y| cmp_apps(Sort::default(), x, y));
         assert_eq!(v[0].name, "cargo", "CPU, highest first");
         v.sort_by(|x, y| cmp_apps(Sort { by: Column::Name, desc: false }, x, y));

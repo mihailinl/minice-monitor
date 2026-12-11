@@ -4,7 +4,7 @@
 //! pidfd is opened first, then the start time is checked, so a pid that was
 //! reused by an unrelated process after the sample is never signalled.
 
-use super::procs::parse_stat_line;
+use super::procs::{Process, parse_stat_line};
 use super::{Root, text};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -20,6 +20,19 @@ pub struct Report {
     pub gone: u32,
     /// Not ours to signal (another user's process).
     pub denied: u32,
+}
+
+/// The processes `me` may signal: its own, or all of them for root. Others'
+/// processes would only answer "not permitted", so End task leaves them out
+/// (and is not offered for an app that has none of ours).
+pub fn own_targets<'a>(procs: impl IntoIterator<Item = &'a Process>, me: u32) -> Vec<Target> {
+    procs.into_iter().filter(|p| me == 0 || p.fixed.uid == me).map(|p| Target { pid: p.pid, start: p.start }).collect()
+}
+
+/// The real user id of this process.
+pub fn my_uid() -> u32 {
+    // SAFETY: getuid has no preconditions.
+    unsafe { libc::getuid() }
 }
 
 fn start_of(root: &Root, pid: u32) -> Option<(u64, char)> {
@@ -131,6 +144,27 @@ mod tests {
         assert!(is_alive(&root, t));
         child.kill().unwrap();
         let _ = child.wait();
+    }
+
+    #[test]
+    fn only_own_processes_are_targets() {
+        use crate::data::procs::Fixed;
+        use std::sync::Arc;
+        let p = |pid: u32, uid: u32| Process {
+            pid,
+            ppid: 1,
+            comm: "x".into(),
+            start: 7,
+            fixed: Arc::new(Fixed { uid, ..Default::default() }),
+            cpu: 0.0,
+            mem: 0,
+            disk_bps: 0.0,
+            gpu: 0.0,
+        };
+        let procs = [p(10, 1000), p(11, 0), p(12, 1000)];
+        assert_eq!(own_targets(&procs, 1000), vec![Target { pid: 10, start: 7 }, Target { pid: 12, start: 7 }]);
+        assert!(own_targets(&procs[1..2], 1000).is_empty());
+        assert_eq!(own_targets(&procs, 0).len(), 3, "root may end anything");
     }
 
     #[test]
