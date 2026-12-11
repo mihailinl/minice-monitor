@@ -30,7 +30,13 @@ pub fn segmented<'a, T: Copy + PartialEq + 'a>(
             .style(move |_, status| {
                 let hover = matches!(status, button::Status::Hovered | button::Status::Pressed);
                 button::Style {
-                    background: if on_it { Some(white14.into()) } else if hover { Some(Color { a: 0.05, ..white14 }.into()) } else { None },
+                    background: if on_it {
+                        Some(white14.into())
+                    } else if hover {
+                        Some(Color { a: 0.05, ..white14 }.into())
+                    } else {
+                        None
+                    },
                     text_color: if on_it || hover { ink } else { muted },
                     border: Border { radius: 999.0.into(), ..Default::default() },
                     shadow: if on_it {
@@ -46,7 +52,11 @@ pub fn segmented<'a, T: Copy + PartialEq + 'a>(
     let field = t.field;
     container(r.align_y(Alignment::Center))
         .padding(3)
-        .style(move |_| container::Style { background: Some(field.into()), border: Border { radius: 999.0.into(), ..Default::default() }, ..Default::default() })
+        .style(move |_| container::Style {
+            background: Some(field.into()),
+            border: Border { radius: 999.0.into(), ..Default::default() },
+            ..Default::default()
+        })
         .into()
 }
 
@@ -138,11 +148,17 @@ pub fn text_width_13(s: &str) -> f32 {
 /// A legend swatch: a 14 × 2 line, solid or dashed.
 pub fn swatch<'a>(color: Color, dashed: bool) -> Element<'a, Msg> {
     if dashed {
-        let dash = |c: Color| container(Space::new().width(4).height(2)).style(move |_| container::Style { background: Some(c.into()), ..Default::default() });
+        let dash = |c: Color| {
+            container(Space::new().width(4).height(2)).style(move |_| container::Style { background: Some(c.into()), ..Default::default() })
+        };
         row![dash(color), Space::new().width(2), dash(color), Space::new().width(2), dash(color)].width(14).into()
     } else {
         container(Space::new().width(14).height(2))
-            .style(move |_| container::Style { background: Some(color.into()), border: Border { radius: 1.0.into(), ..Default::default() }, ..Default::default() })
+            .style(move |_| container::Style {
+                background: Some(color.into()),
+                border: Border { radius: 1.0.into(), ..Default::default() },
+                ..Default::default()
+            })
             .into()
     }
 }
@@ -150,7 +166,11 @@ pub fn swatch<'a>(color: Color, dashed: bool) -> Element<'a, Msg> {
 /// A coloured dot (8 px).
 pub fn dot<'a>(color: Color) -> Element<'a, Msg> {
     container(Space::new().width(8).height(8))
-        .style(move |_| container::Style { background: Some(color.into()), border: Border { radius: 4.0.into(), ..Default::default() }, ..Default::default() })
+        .style(move |_| container::Style {
+            background: Some(color.into()),
+            border: Border { radius: 4.0.into(), ..Default::default() },
+            ..Default::default()
+        })
         .into()
 }
 
@@ -180,7 +200,11 @@ pub fn bar<'a>(track: Color, height: f32, radius: f32, segments: &[(f32, Color)]
         .height(height)
         .width(Length::Fill)
         .clip(true)
-        .style(move |_| container::Style { background: Some(track.into()), border: Border { radius: radius.into(), ..Default::default() }, ..Default::default() })
+        .style(move |_| container::Style {
+            background: Some(track.into()),
+            border: Border { radius: radius.into(), ..Default::default() },
+            ..Default::default()
+        })
         .into()
 }
 

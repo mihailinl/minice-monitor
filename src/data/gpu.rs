@@ -85,10 +85,8 @@ pub fn find_cards_with(root: &Root, pci_ids: &[PathBuf], amdgpu_ids: &Path) -> V
             })
             .or_else(|| dev.and_then(|d| pci_name(&ids, vendor, d, sub_vendor.zip(sub_dev))))
             .unwrap_or_else(|| vendor_name(vendor).to_string());
-        let pdev = std::fs::canonicalize(&device)
-            .ok()
-            .and_then(|p| p.file_name().map(|f| f.to_string_lossy().into_owned()))
-            .unwrap_or_default();
+        let pdev =
+            std::fs::canonicalize(&device).ok().and_then(|p| p.file_name().map(|f| f.to_string_lossy().into_owned())).unwrap_or_default();
         let hwmon = std::fs::read_dir(device.join("hwmon")).ok().and_then(|mut r| r.next()).and_then(|e| e.ok()).map(|e| e.path());
         cards.push(Card { device, name, pdev, hwmon });
     }
@@ -105,9 +103,8 @@ pub fn read(card: &Card) -> Reading {
     };
     if let Some(h) = &card.hwmon {
         r.temp_c = text::read_num::<i64>(&h.join("temp1_input")).map(|m| m as f32 / 1000.0);
-        r.power_w = text::read_num::<u64>(&h.join("power1_average"))
-            .or_else(|| text::read_num(&h.join("power1_input")))
-            .map(|uw| uw as f32 / 1e6);
+        r.power_w =
+            text::read_num::<u64>(&h.join("power1_average")).or_else(|| text::read_num(&h.join("power1_input"))).map(|uw| uw as f32 / 1e6);
     }
     r
 }

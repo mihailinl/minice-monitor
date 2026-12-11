@@ -93,11 +93,7 @@ impl Today {
     pub fn resolve(saved: Option<Today>, day: &str, boot_id: &str, booted_today: bool, now: Counters) -> Today {
         match saved {
             Some(t) if t.day == day && t.boot_id == boot_id && t.base.rx <= now.rx && t.base.tx <= now.tx => t,
-            _ => Today {
-                day: day.to_string(),
-                boot_id: boot_id.to_string(),
-                base: if booted_today { Counters::default() } else { now },
-            },
+            _ => Today { day: day.to_string(), boot_id: boot_id.to_string(), base: if booted_today { Counters::default() } else { now } },
         }
     }
 

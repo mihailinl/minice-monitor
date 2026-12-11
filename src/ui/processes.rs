@@ -31,24 +31,24 @@ pub fn fallback_glyph(a: &App) -> &'static str {
 
 pub fn search<'a>(t: &Tokens, value: &str) -> Element<'a, Msg> {
     let (ink, muted, field) = (t.ink, t.muted, t.field);
-    let input = text_input("Search processes", value)
-        .on_input(Msg::Search)
-        .size(14)
-        .padding(0)
-        .style(move |_, _| text_input::Style {
-            background: Color::TRANSPARENT.into(),
-            border: Border::default(),
-            icon: muted,
-            placeholder: Color { a: muted.a * 0.75, ..muted },
-            value: ink,
-            selection: Color { a: 0.3, ..ink },
-        });
+    let input = text_input("Search processes", value).on_input(Msg::Search).size(14).padding(0).style(move |_, _| text_input::Style {
+        background: Color::TRANSPARENT.into(),
+        border: Border::default(),
+        icon: muted,
+        placeholder: Color { a: muted.a * 0.75, ..muted },
+        value: ink,
+        selection: Color { a: 0.3, ..ink },
+    });
     container(row![parts::icon(glyphs::SEARCH, 16.0, 1.6, muted), input].spacing(8).align_y(Alignment::Center))
         .width(220)
         .height(34)
         .padding([0, 12])
         .center_y(34)
-        .style(move |_| container::Style { background: Some(field.into()), border: Border { radius: 999.0.into(), ..Default::default() }, ..Default::default() })
+        .style(move |_| container::Style {
+            background: Some(field.into()),
+            border: Border { radius: 999.0.into(), ..Default::default() },
+            ..Default::default()
+        })
         .into()
 }
 
@@ -56,18 +56,22 @@ pub fn end_button<'a>(t: &Tokens, enabled: bool) -> Element<'a, Msg> {
     let (danger, text_c) = (t.danger, t.danger_text);
     let alpha = if enabled { 1.0 } else { 0.4 };
     let fg = Color { a: text_c.a * alpha, ..text_c };
-    let b = button(row![parts::icon(glyphs::END, 16.0, 1.7, fg), text("End task").size(14).font(fonts::MEDIUM).color(fg)].spacing(8).align_y(Alignment::Center))
-        .height(34)
-        .padding([0, 14])
-        .style(move |_, st| {
-            let hover = matches!(st, button::Status::Hovered | button::Status::Pressed);
-            button::Style {
-                background: Some(Color { a: (if hover { 0.24 } else { 0.16 }) * alpha, ..danger }.into()),
-                text_color: fg,
-                border: Border { radius: 999.0.into(), ..Default::default() },
-                ..Default::default()
-            }
-        });
+    let b = button(
+        row![parts::icon(glyphs::END, 16.0, 1.7, fg), text("End task").size(14).font(fonts::MEDIUM).color(fg)]
+            .spacing(8)
+            .align_y(Alignment::Center),
+    )
+    .height(34)
+    .padding([0, 14])
+    .style(move |_, st| {
+        let hover = matches!(st, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            background: Some(Color { a: (if hover { 0.24 } else { 0.16 }) * alpha, ..danger }.into()),
+            text_color: fg,
+            border: Border { radius: 999.0.into(), ..Default::default() },
+            ..Default::default()
+        }
+    });
     let b = if enabled { b.on_press(Msg::EndTask) } else { b };
     container(b).center_y(34).into()
 }
@@ -106,8 +110,7 @@ pub fn matches(app: &App, q: &str) -> bool {
         return true;
     }
     let q = q.to_lowercase();
-    app.name.to_lowercase().contains(&q)
-        || app.procs.iter().any(|p| p.comm.to_lowercase().contains(&q) || p.pid.to_string() == q)
+    app.name.to_lowercase().contains(&q) || app.procs.iter().any(|p| p.comm.to_lowercase().contains(&q) || p.pid.to_string() == q)
 }
 
 pub fn view(m: &Monitor) -> Element<'_, Msg> {
@@ -122,7 +125,18 @@ pub fn view(m: &Monitor) -> Element<'_, Msg> {
         shown += 1;
         let expanded = m.expanded.contains(&app.key);
         let pick = Pick::App(app.key.clone());
-        let name = name_cell(t, app, expanded, app.procs.len() > 1, &app.name, Some(app.procs.len()), &[], None, Msg::Toggle(app.key.clone()), 26.0);
+        let name = name_cell(
+            t,
+            app,
+            expanded,
+            app.procs.len() > 1,
+            &app.name,
+            Some(app.procs.len()),
+            &[],
+            None,
+            Msg::Toggle(app.key.clone()),
+            26.0,
+        );
         rows = rows.push(table_row(t, m, pick, name, app.cpu, app.mem, app.gpu, app.disk_bps, app.leader, mem_hot));
         if expanded && app.procs.len() > 1 {
             let sort = m.sort;
@@ -137,7 +151,8 @@ pub fn view(m: &Monitor) -> Element<'_, Msg> {
                 let label = apps::process_label(p, app);
                 let toggle = Msg::ToggleProc(target);
                 let name = name_cell(t, app, r.expanded, r.has_children, &label, None, &r.guides, Some(r.depth), toggle, 26.0);
-                rows = rows.push(table_row(t, m, Pick::Proc(app.key.clone(), target), name, p.cpu, p.mem, p.gpu, p.disk_bps, p.pid, mem_hot));
+                rows =
+                    rows.push(table_row(t, m, Pick::Proc(app.key.clone(), target), name, p.cpu, p.mem, p.gpu, p.disk_bps, p.pid, mem_hot));
             }
         }
     }
@@ -180,7 +195,10 @@ pub fn view(m: &Monitor) -> Element<'_, Msg> {
 }
 
 fn hline<'a>(c: Color) -> Element<'a, Msg> {
-    container(Space::new().height(1)).width(Length::Fill).style(move |_| container::Style { background: Some(c.into()), ..Default::default() }).into()
+    container(Space::new().height(1))
+        .width(Length::Fill)
+        .style(move |_| container::Style { background: Some(c.into()), ..Default::default() })
+        .into()
 }
 
 fn header_row<'a>(t: &Tokens, sort: Sort) -> Element<'a, Msg> {
@@ -360,7 +378,11 @@ pub fn dialog<'a>(t: &Tokens, e: &Ending, now: Instant) -> Element<'a, Msg> {
     let (title, body, action, msg) = match e.phase {
         Phase::Confirm | Phase::Ending(_) => {
             let n = e.targets.len();
-            let body = if n == 1 { "Unsaved work in it will be lost.".to_string() } else { format!("Unsaved work in its {n} processes will be lost.") };
+            let body = if n == 1 {
+                "Unsaved work in it will be lost.".to_string()
+            } else {
+                format!("Unsaved work in its {n} processes will be lost.")
+            };
             (format!("End {}?", e.name), body, "End task", Msg::Confirm)
         }
         Phase::Stuck => (
@@ -390,7 +412,9 @@ pub fn dialog<'a>(t: &Tokens, e: &Ending, now: Instant) -> Element<'a, Msg> {
         .style(move |_, st| button::Style {
             background: Some(
                 match st {
-                    button::Status::Hovered => Color { r: (danger.r * 1.08).min(1.0), g: (danger.g * 1.08).min(1.0), b: (danger.b * 1.08).min(1.0), ..danger },
+                    button::Status::Hovered => {
+                        Color { r: (danger.r * 1.08).min(1.0), g: (danger.g * 1.08).min(1.0), b: (danger.b * 1.08).min(1.0), ..danger }
+                    }
                     button::Status::Disabled => Color { a: 0.6, ..danger },
                     _ => danger,
                 }
@@ -403,40 +427,35 @@ pub fn dialog<'a>(t: &Tokens, e: &Ending, now: Instant) -> Element<'a, Msg> {
     if !busy {
         act = act.on_press(msg);
     }
-    let head = row![
-        parts::app_tile(t, e.icon.as_deref(), glyphs::GEAR, 40.0),
-        text(title).size(17).font(fonts::SEMIBOLD).color(ink)
-    ]
-    .spacing(12)
-    .align_y(Alignment::Center);
+    let head = row![parts::app_tile(t, e.icon.as_deref(), glyphs::GEAR, 40.0), text(title).size(17).font(fonts::SEMIBOLD).color(ink)]
+        .spacing(12)
+        .align_y(Alignment::Center);
     let menu = t.menu;
     let edge = t.white(0.3);
     let card = container(
-        column![
-            head,
-            text(body).size(14).color(t.muted).line_height(1.5),
-            row![Space::new().width(Length::Fill), cancel, act].spacing(8)
-        ]
-        .spacing(16),
+        column![head, text(body).size(14).color(t.muted).line_height(1.5), row![Space::new().width(Length::Fill), cancel, act].spacing(8)]
+            .spacing(16),
     )
     .width(380)
     .padding(20)
     .style(move |_| container::Style {
         background: Some(menu.into()),
         border: Border { radius: 22.0.into(), width: 0.0, color: Color::TRANSPARENT },
-        shadow: iced::Shadow { color: Color { a: 0.75, ..Color::from_rgb8(4, 5, 8) }, offset: iced::Vector::new(0.0, 24.0), blur_radius: 60.0 },
+        shadow: iced::Shadow {
+            color: Color { a: 0.75, ..Color::from_rgb8(4, 5, 8) },
+            offset: iced::Vector::new(0.0, 24.0),
+            blur_radius: 60.0,
+        },
         ..Default::default()
     });
     let _ = edge;
     let card = container(card).padding(Padding { top: (1.0 - p) * 8.0, ..Padding::ZERO });
     // Clicks on the scrim do nothing (the dialog decides); the window stays put.
-    iced::widget::mouse_area(
-        container(card).center(Length::Fill).style(move |_| container::Style {
-            background: Some(scrim.into()),
-            border: Border { radius: 20.0.into(), ..Default::default() },
-            ..Default::default()
-        }),
-    )
+    iced::widget::mouse_area(container(card).center(Length::Fill).style(move |_| container::Style {
+        background: Some(scrim.into()),
+        border: Border { radius: 20.0.into(), ..Default::default() },
+        ..Default::default()
+    }))
     .into()
 }
 

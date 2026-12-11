@@ -60,9 +60,7 @@ fn cpu<'a>(m: &'a Monitor, t: &Tokens, s: &crate::data::sampler::Snapshot) -> El
     }
     let head = row![
         parts::heading(t, "CPU", c.model.to_string()),
-        column![parts::big(t, format::pct(c.total)), text(sub.join(" · ")).size(SMALL).color(t.muted)]
-            .spacing(2)
-            .align_x(Alignment::End)
+        column![parts::big(t, format::pct(c.total)), text(sub.join(" · ")).size(SMALL).color(t.muted)].spacing(2).align_x(Alignment::End)
     ]
     .spacing(12);
     let chart = spark(m, t, vec![(&m.hist.cpu, t.accent, 1.8, false, Fill::Fade(0.34))], 1.0, 112.0);
@@ -87,13 +85,19 @@ fn cpu<'a>(m: &'a Monitor, t: &Tokens, s: &crate::data::sampler::Snapshot) -> El
                 row![parts::icon(glyph, 18.0, 1.6, t.muted), canvas(bars).width(size.width).height(size.height)]
                     .spacing(8)
                     .align_y(Alignment::Center),
-                row![Space::new().width(26), text(format!("{} · ", g.kind.label())).size(SMALL).color(t.muted), text(avg).size(SMALL).color(t.ink)],
+                row![
+                    Space::new().width(26),
+                    text(format!("{} · ", g.kind.label())).size(SMALL).color(t.muted),
+                    text(avg).size(SMALL).color(t.ink)
+                ],
             ]
             .spacing(8),
         );
     }
     let counts = m.counts.unwrap_or_default();
-    let stat = |k: &'static str, v: String| row![text(k).size(SMALL).color(t.muted).width(Length::Fill), text(v).size(SMALL).color(t.ink)].spacing(16);
+    let stat = |k: &'static str, v: String| {
+        row![text(k).size(SMALL).color(t.muted).width(Length::Fill), text(v).size(SMALL).color(t.ink)].spacing(16)
+    };
     let stats = column![
         stat("Processes", format::count(counts.processes as u64)),
         stat("Threads", format::count(counts.threads as u64)),
@@ -125,7 +129,9 @@ fn memory<'a>(m: &'a Monitor, t: &Tokens, s: &crate::data::sampler::Snapshot) ->
             .spacing(8)
             .align_y(Alignment::Center)
     };
-    let legend = column![legend_row(t.accent, "Apps", mem.apps), legend_row(soft, "Cache", mem.cache), legend_row(t.track, "Free", mem.free)].spacing(6);
+    let legend =
+        column![legend_row(t.accent, "Apps", mem.apps), legend_row(soft, "Cache", mem.cache), legend_row(t.track, "Free", mem.free)]
+            .spacing(6);
     let chart = spark(m, t, vec![(&m.hist.mem, t.accent, 1.8, false, Fill::Fade(0.3))], mem.total as f32, 76.0);
     let foot: Element<'a, Msg> = match (s.zram, mem.swap_total) {
         (Some(z), _) => row![
@@ -142,7 +148,17 @@ fn memory<'a>(m: &'a Monitor, t: &Tokens, s: &crate::data::sampler::Snapshot) ->
     };
     parts::card(
         t,
-        column![head, Space::new().height(14), bar, Space::new().height(12), legend, Space::new().height(14), chart, Space::new().height(Length::Fill), foot],
+        column![
+            head,
+            Space::new().height(14),
+            bar,
+            Space::new().height(12),
+            legend,
+            Space::new().height(14),
+            chart,
+            Space::new().height(Length::Fill),
+            foot
+        ],
         pad(),
     )
 }
@@ -164,9 +180,7 @@ fn gpu<'a>(m: &'a Monitor, t: &Tokens, s: &crate::data::sampler::Snapshot) -> Op
     let temp = r.temp_c.map(|c| format!("{c:.0} °C")).unwrap_or_default();
     let power = r.power_w.map(|w| format!("{w:.0} W")).unwrap_or_default();
     foot = foot.push(row![text(temp).size(SMALL).color(t.muted).width(Length::Fill), text(power).size(SMALL).color(t.muted)]);
-    Some(
-        parts::card(t, column![head, Space::new().height(12), chart, Space::new().height(Length::Fill), foot], pad()),
-    )
+    Some(parts::card(t, column![head, Space::new().height(12), chart, Space::new().height(Length::Fill), foot], pad()))
 }
 
 fn network<'a>(m: &'a Monitor, t: &Tokens, s: &crate::data::sampler::Snapshot) -> Element<'a, Msg> {
@@ -174,13 +188,7 @@ fn network<'a>(m: &'a Monitor, t: &Tokens, s: &crate::data::sampler::Snapshot) -
     let kind = n.kind.map(|k| k.label()).unwrap_or("Not connected");
     let head = row![parts::heading(t, "Network", kind.to_string()), parts::big(t, format::rate_mb(n.rx_bps))].spacing(12);
     let max = format::nice_rate_ceil(m.hist.rx.max_last(POINTS + 1).max(m.hist.tx.max_last(POINTS + 1)).max(64.0 * 1024.0) as f64) as f32;
-    let chart = spark(
-        m,
-        t,
-        vec![(&m.hist.tx, t.muted, 1.5, true, Fill::None), (&m.hist.rx, t.accent, 1.8, false, Fill::None)],
-        max,
-        100.0,
-    );
+    let chart = spark(m, t, vec![(&m.hist.tx, t.muted, 1.5, true, Fill::None), (&m.hist.rx, t.accent, 1.8, false, Fill::None)], max, 100.0);
     let legend_row = |sw: Element<'a, Msg>, k: &'static str, v: f64| {
         row![sw, text(k).size(LABEL).color(t.muted).width(Length::Fill), text(format::rate_mb(v)).size(LABEL).color(t.ink)]
             .spacing(8)
@@ -221,7 +229,11 @@ fn top_processes<'a>(m: &'a Monitor, t: &Tokens) -> Element<'a, Msg> {
     let th = |s: &'static str, p: u16, right: bool| {
         let tx = text(s).size(SMALL).font(fonts::MEDIUM).color(t.muted);
         let c = container(tx).width(Length::FillPortion(p)).height(26).center_y(26);
-        if right { c.align_x(iced::alignment::Horizontal::Right).padding([0, 8]) } else { c.padding(Padding { right: 8.0, ..Padding::ZERO }) }
+        if right {
+            c.align_x(iced::alignment::Horizontal::Right).padding([0, 8])
+        } else {
+            c.padding(Padding { right: 8.0, ..Padding::ZERO })
+        }
     };
     let mut table = column![row![th("Name", 58, false), th("CPU", 20, true), th("Memory", 22, true)]];
     let mut apps: Vec<&crate::data::apps::App> = m.apps.iter().collect();
@@ -237,8 +249,12 @@ fn top_processes<'a>(m: &'a Monitor, t: &Tokens) -> Element<'a, Msg> {
         let cell = |e: Element<'a, Msg>, p: u16| container(e).width(Length::FillPortion(p)).height(34).center_y(34);
         table = table.push(row![
             cell(name.into(), 58).padding(Padding { right: 8.0, ..Padding::ZERO }).clip(true),
-            cell(text(format::pct_fine(a.cpu)).size(LABEL).color(t.ink).into(), 20).align_x(iced::alignment::Horizontal::Right).padding([0, 8]),
-            cell(text(format::mem(a.mem)).size(LABEL).color(t.muted).into(), 22).align_x(iced::alignment::Horizontal::Right).padding([0, 8]),
+            cell(text(format::pct_fine(a.cpu)).size(LABEL).color(t.ink).into(), 20)
+                .align_x(iced::alignment::Horizontal::Right)
+                .padding([0, 8]),
+            cell(text(format::mem(a.mem)).size(LABEL).color(t.muted).into(), 22)
+                .align_x(iced::alignment::Horizontal::Right)
+                .padding([0, 8]),
         ]);
     }
     parts::card(t, column![head, Space::new().height(6), table], Padding { top: 14.0, right: 10.0, bottom: 10.0, left: 18.0 })

@@ -279,11 +279,9 @@ impl Monitor {
         if let Some(sel) = &self.selected {
             let alive = match sel {
                 Pick::App(k) => keys.contains(k),
-                Pick::Proc(k, t) => self
-                    .apps
-                    .iter()
-                    .find(|a| &a.key == k)
-                    .is_some_and(|a| a.procs.iter().any(|p| p.pid == t.pid && p.start == t.start)),
+                Pick::Proc(k, t) => {
+                    self.apps.iter().find(|a| &a.key == k).is_some_and(|a| a.procs.iter().any(|p| p.pid == t.pid && p.start == t.start))
+                }
             };
             if !alive {
                 self.selected = None;
@@ -448,16 +446,17 @@ impl Monitor {
             Msg::Cancel => self.ending = None,
             Msg::Poll(now) => {
                 if let Some(e) = &mut self.ending
-                    && let Phase::Ending(since) = e.phase {
-                        let alive = kill::alive(&Root::system(), &e.targets);
-                        if alive.is_empty() {
-                            self.ending = None;
-                            self.selected = None;
-                        } else if now.saturating_duration_since(since) >= GRACE {
-                            e.targets = alive;
-                            e.phase = Phase::Stuck;
-                        }
+                    && let Phase::Ending(since) = e.phase
+                {
+                    let alive = kill::alive(&Root::system(), &e.targets);
+                    if alive.is_empty() {
+                        self.ending = None;
+                        self.selected = None;
+                    } else if now.saturating_duration_since(since) >= GRACE {
+                        e.targets = alive;
+                        e.phase = Phase::Stuck;
                     }
+                }
             }
         }
         Task::none()
@@ -497,10 +496,13 @@ impl Monitor {
         let body = container(body).padding(iced::Padding { top: shift, right: 14.0, bottom: 14.0 - shift.min(14.0), left: 14.0 });
         let body: Element<'_, Msg> = if p < 1.0 {
             let veil = Color { a: (1.0 - p) * 0.9, ..t.bg };
-            stack![body, container(iced::widget::Space::new()).width(Length::Fill).height(Length::Fill).style(move |_| container::Style {
-                background: Some(veil.into()),
-                ..Default::default()
-            })]
+            stack![
+                body,
+                container(iced::widget::Space::new())
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .style(move |_| container::Style { background: Some(veil.into()), ..Default::default() })
+            ]
             .into()
         } else {
             body.into()

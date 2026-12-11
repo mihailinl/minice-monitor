@@ -98,9 +98,7 @@ pub fn read_groups(root: &Root, cpus: &[usize]) -> Vec<Group> {
     let mut by_l3: Vec<(u64, Threads)> = Vec::new();
     for &cpu in cpus {
         let base = format!("devices/system/cpu/cpu{cpu}");
-        let l3 = text::read(&root.sys(&format!("{base}/cache/index3/size")))
-            .and_then(|s| text::parse_size(&s))
-            .unwrap_or(0);
+        let l3 = text::read(&root.sys(&format!("{base}/cache/index3/size"))).and_then(|s| text::parse_size(&s)).unwrap_or(0);
         let core: u32 = text::read_num(&root.sys(&format!("{base}/topology/core_id"))).unwrap_or(cpu as u32);
         let pkg: u32 = text::read_num(&root.sys(&format!("{base}/topology/physical_package_id"))).unwrap_or(0);
         match by_l3.iter_mut().find(|(s, _)| *s == l3) {
@@ -145,10 +143,7 @@ pub fn pretty_model(raw: &str) -> String {
         }
     }
     let words: Vec<&str> = s.split_whitespace().collect();
-    let cut = words
-        .iter()
-        .position(|w| w.ends_with("-Core") || *w == "Processor" || *w == "CPU" || *w == "w/")
-        .unwrap_or(words.len());
+    let cut = words.iter().position(|w| w.ends_with("-Core") || *w == "Processor" || *w == "CPU" || *w == "w/").unwrap_or(words.len());
     let out = words[..cut].join(" ");
     let out = out.split(" @ ").next().unwrap_or(&out).trim().to_string();
     if out.is_empty() { raw.trim().to_string() } else { out }
@@ -167,9 +162,7 @@ pub fn read_clock_ghz(root: &Root, cpus: &[usize]) -> Option<f32> {
     let mut sum = 0u64;
     let mut n = 0u64;
     for &cpu in cpus {
-        if let Some(khz) =
-            text::read_num::<u64>(&root.sys(&format!("devices/system/cpu/cpu{cpu}/cpufreq/scaling_cur_freq")))
-        {
+        if let Some(khz) = text::read_num::<u64>(&root.sys(&format!("devices/system/cpu/cpu{cpu}/cpufreq/scaling_cur_freq"))) {
             sum += khz;
             n += 1;
         }

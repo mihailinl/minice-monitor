@@ -81,14 +81,19 @@ fn trim(v: f64) -> String {
 
 fn card<'a>(m: &'a Monitor, t: &Tokens, title: &'static str, specs: Vec<Spec<'a>>, max: f32, ylabels: [String; 2]) -> Element<'a, Msg> {
     let (points, step) = m.range.shape();
-    let mut head = row![text(title).size(LABEL).font(fonts::MEDIUM).color(t.ink).width(Length::Fill)].spacing(18).align_y(Alignment::Center);
+    let mut head =
+        row![text(title).size(LABEL).font(fonts::MEDIUM).color(t.ink).width(Length::Fill)].spacing(18).align_y(Alignment::Center);
     let mut lines = Vec::new();
     for (i, s) in specs.iter().enumerate() {
         let color = if s.dashed { t.muted } else { t.accent };
         head = head.push(
-            row![parts::swatch(color, s.dashed), text(s.label.clone()).size(LABEL).color(t.muted), text(s.now.clone()).size(LABEL).color(t.ink)]
-                .spacing(8)
-                .align_y(Alignment::Center),
+            row![
+                parts::swatch(color, s.dashed),
+                text(s.label.clone()).size(LABEL).color(t.muted),
+                text(s.now.clone()).size(LABEL).color(t.ink)
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
         );
         let (values, filled) = s.series.buckets(step, points + 1, m.hist.seq);
         let _ = filled;
@@ -106,10 +111,16 @@ fn card<'a>(m: &'a Monitor, t: &Tokens, title: &'static str, specs: Vec<Spec<'a>
     let glide = if !m.moving() { 1.0 } else { ((filled as f32 - 1.0) + m.glide()) / step as f32 };
     let chart = Chart { lines, max, slots: points, glide: glide.clamp(0.0, 1.0), grid: vec![0.5, 1.0], grid_color: t.white(0.07) };
     let small = |s: String| text(s).size(11).color(t.muted).wrapping(text::Wrapping::None);
-    let yaxis = column![small(ylabels[0].clone()), Space::new().height(Length::Fill), small(ylabels[1].clone()), Space::new().height(Length::Fill), small("0".into())]
-        .align_x(Alignment::End)
-        .width(52)
-        .height(Length::Fill);
+    let yaxis = column![
+        small(ylabels[0].clone()),
+        Space::new().height(Length::Fill),
+        small(ylabels[1].clone()),
+        Space::new().height(Length::Fill),
+        small("0".into())
+    ]
+    .align_x(Alignment::End)
+    .width(52)
+    .height(Length::Fill);
     let plot = column![
         canvas(chart).width(Length::Fill).height(Length::Fill),
         row![small(m.range.ago().into()), Space::new().width(Length::Fill), small("now".into())]

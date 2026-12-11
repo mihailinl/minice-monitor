@@ -44,8 +44,23 @@ pub struct App {
 
 const SHELLS: &[&str] = &["bash", "zsh", "fish", "sh", "dash", "nu", "tcsh", "ksh", "elvish", "xonsh"];
 const TERMINALS: &[&str] = &[
-    "konsole", "kitty", "alacritty", "foot", "wezterm-gui", "gnome-terminal-", "ptyxis-agent", "ptyxis", "xterm",
-    "tilix", "terminator", "ghostty", "kgx", "yakuake", "rio", "contour", "st",
+    "konsole",
+    "kitty",
+    "alacritty",
+    "foot",
+    "wezterm-gui",
+    "gnome-terminal-",
+    "ptyxis-agent",
+    "ptyxis",
+    "xterm",
+    "tilix",
+    "terminator",
+    "ghostty",
+    "kgx",
+    "yakuake",
+    "rio",
+    "contour",
+    "st",
 ];
 
 fn is_shell(p: &Process) -> bool {
@@ -209,9 +224,10 @@ pub fn program_name(p: &Process) -> String {
     let interp = INTERPRETERS.contains(&p.comm.as_str()) || (base.starts_with("python") && base[6..].bytes().all(|b| b.is_ascii_digit()));
     if interp
         && let Some(script) = p.fixed.cmdline.iter().skip(1).find(|a| !a.starts_with('-'))
-            && let Some(name) = std::path::Path::new(script).file_name() {
-                return name.to_string_lossy().into_owned();
-            }
+        && let Some(name) = std::path::Path::new(script).file_name()
+    {
+        return name.to_string_lossy().into_owned();
+    }
     match &p.fixed.exe {
         Some(exe) if p.comm.len() >= 15 && exe.starts_with(&p.comm) => exe.clone(),
         _ => p.comm.clone(),
@@ -274,10 +290,11 @@ pub fn chromium_role(cmdline: &[String]) -> Option<String> {
     let arg = |k: &str| cmdline.iter().find_map(|a| a.strip_prefix(k)).filter(|v| !v.is_empty());
     let kind = arg("--type=")?;
     if kind == "utility"
-        && let Some(sub) = arg("--utility-sub-type=") {
-            let head = sub.split(".mojom").next().unwrap_or(sub);
-            return Some(head.rsplit('.').next().unwrap_or(head).to_string());
-        }
+        && let Some(sub) = arg("--utility-sub-type=")
+    {
+        let head = sub.split(".mojom").next().unwrap_or(sub);
+        return Some(head.rsplit('.').next().unwrap_or(head).to_string());
+    }
     Some(kind.to_string())
 }
 
@@ -368,13 +385,7 @@ pub fn flatten(roots: &[Node], collapsed: &dyn Fn(usize) -> bool) -> Vec<Row> {
             let more = k + 1 < n.len();
             guides.push(more);
             let expanded = !node.children.is_empty() && !collapsed(node.index);
-            out.push(Row {
-                index: node.index,
-                depth,
-                has_children: !node.children.is_empty(),
-                expanded,
-                guides: guides.clone(),
-            });
+            out.push(Row { index: node.index, depth, has_children: !node.children.is_empty(), expanded, guides: guides.clone() });
             if expanded {
                 walk(&node.children, depth + 1, guides, collapsed, out);
             }
@@ -499,10 +510,7 @@ mod tests {
     fn chromium_roles() {
         let v = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
         assert_eq!(chromium_role(&v("brave --type=renderer --lang=en")).as_deref(), Some("renderer"));
-        assert_eq!(
-            chromium_role(&v("brave --type=utility --utility-sub-type=network.mojom.NetworkService")).as_deref(),
-            Some("network")
-        );
+        assert_eq!(chromium_role(&v("brave --type=utility --utility-sub-type=network.mojom.NetworkService")).as_deref(), Some("network"));
         assert_eq!(chromium_role(&v("brave --type=utility --utility-sub-type=audio.mojom.AudioService")).as_deref(), Some("audio"));
         assert_eq!(chromium_role(&v("brave --enable-features=x")), None);
     }

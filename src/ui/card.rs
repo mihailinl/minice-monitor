@@ -40,13 +40,36 @@ impl<'a, M> Widget<M, iced::Theme, iced::Renderer> for Card<'a, M> {
     fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, r: &iced::Renderer, op: &mut dyn Operation) {
         self.content.as_widget_mut().operate(&mut tree.children[0], layout.children().next().unwrap(), r, op);
     }
-    fn update(&mut self, tree: &mut Tree, event: &Event, layout: Layout<'_>, cursor: Cursor, r: &iced::Renderer, c: &mut dyn Clipboard, shell: &mut Shell<'_, M>, v: &Rectangle) {
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        r: &iced::Renderer,
+        c: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+        v: &Rectangle,
+    ) {
         self.content.as_widget_mut().update(&mut tree.children[0], event, layout.children().next().unwrap(), cursor, r, c, shell, v);
     }
-    fn draw(&self, tree: &Tree, r: &mut iced::Renderer, t: &iced::Theme, s: &renderer::Style, layout: Layout<'_>, cursor: Cursor, v: &Rectangle) {
+    fn draw(
+        &self,
+        tree: &Tree,
+        r: &mut iced::Renderer,
+        t: &iced::Theme,
+        s: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        v: &Rectangle,
+    ) {
         use iced::advanced::Renderer as _;
         let b = layout.bounds();
-        let border = if self.glass { Border { radius: self.radius.into(), ..Default::default() } } else { Border { radius: self.radius.into(), width: 1.0, color: self.ring } };
+        let border = if self.glass {
+            Border { radius: self.radius.into(), ..Default::default() }
+        } else {
+            Border { radius: self.radius.into(), width: 1.0, color: self.ring }
+        };
         r.fill_quad(Quad { bounds: b, border, ..Default::default() }, self.bg);
         if self.glass {
             minice_glass::shape::draw_glass_edge(r, b, self.radius, self.ring, Color::TRANSPARENT);
@@ -56,7 +79,14 @@ impl<'a, M> Widget<M, iced::Theme, iced::Renderer> for Card<'a, M> {
     fn mouse_interaction(&self, tree: &Tree, layout: Layout<'_>, cursor: Cursor, v: &Rectangle, r: &iced::Renderer) -> mouse::Interaction {
         self.content.as_widget().mouse_interaction(&tree.children[0], layout.children().next().unwrap(), cursor, v, r)
     }
-    fn overlay<'b>(&'b mut self, tree: &'b mut Tree, layout: Layout<'b>, r: &iced::Renderer, v: &Rectangle, tr: Vector) -> Option<overlay::Element<'b, M, iced::Theme, iced::Renderer>> {
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        r: &iced::Renderer,
+        v: &Rectangle,
+        tr: Vector,
+    ) -> Option<overlay::Element<'b, M, iced::Theme, iced::Renderer>> {
         self.content.as_widget_mut().overlay(&mut tree.children[0], layout.children().next().unwrap(), r, v, tr)
     }
 }

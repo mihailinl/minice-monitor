@@ -255,10 +255,7 @@ impl Sampler {
         let ifaces = net::parse_dev(&text::read(&self.root.proc("net/dev")).unwrap_or_default());
         let (now, kind) = net::physical_total(&self.root, &ifaces);
         let (rx_bps, tx_bps) = match self.prev_net {
-            Some(p) => (
-                now.rx.saturating_sub(p.rx) as f64 / elapsed,
-                now.tx.saturating_sub(p.tx) as f64 / elapsed,
-            ),
+            Some(p) => (now.rx.saturating_sub(p.rx) as f64 / elapsed, now.tx.saturating_sub(p.tx) as f64 / elapsed),
             None => (0.0, 0.0),
         };
         self.prev_net = Some(now);
@@ -268,12 +265,13 @@ impl Sampler {
             let booted_today = local_day(uptime_s as i64) == day;
             let t = Today::resolve(saved.clone(), &day, &net::boot_id(&self.root), booted_today, now);
             if Some(&t) != saved.as_ref()
-                && let Some(f) = &self.today_file {
-                    if let Some(dir) = f.parent() {
-                        let _ = std::fs::create_dir_all(dir);
-                    }
-                    let _ = std::fs::write(f, t.serialize());
+                && let Some(f) = &self.today_file
+            {
+                if let Some(dir) = f.parent() {
+                    let _ = std::fs::create_dir_all(dir);
                 }
+                let _ = std::fs::write(f, t.serialize());
+            }
             self.today = Some(t);
         }
         let today = self.today.as_ref().map(|t| t.totals(now)).unwrap_or_default();
@@ -281,9 +279,7 @@ impl Sampler {
     }
 
     fn self_cpu(&mut self, elapsed: f64) -> f32 {
-        let ticks = text::read("/proc/self/stat".as_ref())
-            .and_then(|s| super::procs::parse_stat_line(&s))
-            .map(|l| l.cpu_ticks);
+        let ticks = text::read("/proc/self/stat".as_ref()).and_then(|s| super::procs::parse_stat_line(&s)).map(|l| l.cpu_ticks);
         let out = match (ticks, self.self_prev) {
             (Some(n), Some(p)) => (n.saturating_sub(p) as f64 / self.clk_tck / elapsed) as f32,
             _ => 0.0,

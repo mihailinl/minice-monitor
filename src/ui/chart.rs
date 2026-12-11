@@ -153,14 +153,7 @@ mod tests {
 
     #[test]
     fn draws_one_extra_point_past_each_edge() {
-        let c = Chart {
-            lines: vec![],
-            max: 1.0,
-            slots: 3,
-            glide: 0.5,
-            grid: vec![],
-            grid_color: Color::WHITE,
-        };
+        let c = Chart { lines: vec![], max: 1.0, slots: 3, glide: 0.5, grid: vec![], grid_color: Color::WHITE };
         let line = Line { values: (0..10).map(|v| v as f32).collect(), color: Color::WHITE, width: 1.0, dashed: false, fill: Fill::None };
         let pts = c.points(&line, iced::Size::new(100.0, 10.0));
         assert_eq!(pts.len(), 4);

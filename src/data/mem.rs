@@ -66,7 +66,13 @@ pub fn read_zram(root: &Root) -> Option<Zram> {
 /// Installed size as people say it: "32 GB" for 31.2 GiB usable, "96 GB" for 91.9.
 pub fn installed_gb(total: u64) -> u64 {
     let gib = total as f64 / (1u64 << 30) as f64;
-    let step = if gib > 12.0 { 8.0 } else if gib > 3.0 { 2.0 } else { 1.0 };
+    let step = if gib > 12.0 {
+        8.0
+    } else if gib > 3.0 {
+        2.0
+    } else {
+        1.0
+    };
     ((gib / step).ceil() * step) as u64
 }
 

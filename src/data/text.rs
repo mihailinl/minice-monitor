@@ -26,9 +26,10 @@ pub fn read_num<T: std::str::FromStr>(path: &Path) -> Option<T> {
 pub fn field_u64(text: &str, key: &str) -> Option<u64> {
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix(key)
-            && let Some(rest) = rest.strip_prefix(':') {
-                return rest.split_whitespace().next()?.parse().ok();
-            }
+            && let Some(rest) = rest.strip_prefix(':')
+        {
+            return rest.split_whitespace().next()?.parse().ok();
+        }
     }
     None
 }

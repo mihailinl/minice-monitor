@@ -78,20 +78,17 @@ pub fn parse_drm_fdinfo(s: &str) -> Option<DrmClient> {
         return None;
     }
     let id = text::field_u64(s, "drm-client-id")?;
-    let pdev = s
-        .lines()
-        .find_map(|l| l.strip_prefix("drm-pdev:"))
-        .map(|v| v.trim().to_string())
-        .unwrap_or_default();
+    let pdev = s.lines().find_map(|l| l.strip_prefix("drm-pdev:")).map(|v| v.trim().to_string()).unwrap_or_default();
     let mut engine_ns = 0;
     for line in s.lines() {
         if let Some(rest) = line.strip_prefix("drm-engine-")
-            && let Some((name, v)) = rest.split_once(':') {
-                // `drm-engine-capacity-*` is a count of engines, not time.
-                if !name.starts_with("capacity") {
-                    engine_ns += v.split_whitespace().next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
-                }
+            && let Some((name, v)) = rest.split_once(':')
+        {
+            // `drm-engine-capacity-*` is a count of engines, not time.
+            if !name.starts_with("capacity") {
+                engine_ns += v.split_whitespace().next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
             }
+        }
     }
     Some(DrmClient { pdev, id, engine_ns })
 }
@@ -116,7 +113,8 @@ pub fn parse_cgroup(s: &str) -> String {
 /// Arguments of `/proc/<pid>/cmdline` (the first 32). Programs that rewrite
 /// their title (Chromium, Electron) leave one string with spaces: split that.
 pub fn parse_cmdline(raw: &[u8]) -> Vec<String> {
-    let args: Vec<String> = raw.split(|b| *b == 0).filter(|a| !a.is_empty()).take(32).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
+    let args: Vec<String> =
+        raw.split(|b| *b == 0).filter(|a| !a.is_empty()).take(32).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
     match args.as_slice() {
         [one] if one.contains(' ') => one.split_whitespace().take(32).map(String::from).collect(),
         _ => args,
@@ -258,10 +256,12 @@ impl Table {
             let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
             let mut prev = old.remove(&pid);
             if let Some(p) = &prev
-                && p.kthread && !(pid as u64 + self.tick).is_multiple_of(KTHREAD_RECHECK_TICKS) {
-                    next.insert(pid, prev.take().unwrap());
-                    continue;
-                }
+                && p.kthread
+                && !(pid as u64 + self.tick).is_multiple_of(KTHREAD_RECHECK_TICKS)
+            {
+                next.insert(pid, prev.take().unwrap());
+                continue;
+            }
             // Re-read the open stat; on failure the old process is gone.
             let mut st = None;
             if let Some(p) = &prev {
@@ -312,12 +312,7 @@ impl Table {
                 },
             };
             let fresh = entry.age == 0;
-            let mem = entry
-                .statm
-                .as_ref()
-                .and_then(|f| reread(f, &mut self.buf))
-                .and_then(parse_statm_private)
-                .unwrap_or(st.rss_pages)
+            let mem = entry.statm.as_ref().and_then(|f| reread(f, &mut self.buf)).and_then(parse_statm_private).unwrap_or(st.rss_pages)
                 * self.page;
             let full = detail == Detail::Full;
             let io = if full { entry.io.as_ref().and_then(|f| reread(f, &mut self.buf)).and_then(parse_io) } else { None };
@@ -410,9 +405,10 @@ fn read_gpu(dir: &Path, fds: &[u32], buf: &mut Vec<u8>) -> Option<u64> {
     for fd in fds {
         let Some(f) = open(&dir.join(format!("fdinfo/{fd}"))) else { continue };
         if let Some(c) = reread(&f, buf).and_then(parse_drm_fdinfo)
-            && !clients.iter().any(|o| o.id == c.id && o.pdev == c.pdev) {
-                clients.push(c);
-            }
+            && !clients.iter().any(|o| o.id == c.id && o.pdev == c.pdev)
+        {
+            clients.push(c);
+        }
     }
     if clients.is_empty() {
         return None;
@@ -446,9 +442,7 @@ mod tests {
     use crate::data::fixture::Tree;
 
     fn stat(pid: u32, comm: &str, ppid: u32, flags: u64, ticks: u64, start: u64) -> String {
-        format!(
-            "{pid} ({comm}) S {ppid} {pid} {pid} 0 -1 {flags} 10 0 0 0 {ticks} 0 0 0 20 0 3 0 {start} 1000 250 0 0 0\n"
-        )
+        format!("{pid} ({comm}) S {ppid} {pid} {pid} 0 -1 {flags} 10 0 0 0 {ticks} 0 0 0 20 0 3 0 {start} 1000 250 0 0 0\n")
     }
 
     #[test]
@@ -467,7 +461,10 @@ mod tests {
         assert_eq!(parse_cgroup("0::/user.slice/app.slice/app-x.scope\n"), "/user.slice/app.slice/app-x.scope");
         assert_eq!(parse_cmdline(b"/usr/bin/cargo\0build\0--release\0"), vec!["/usr/bin/cargo", "build", "--release"]);
         // A rewritten title is one string padded with NULs.
-        assert_eq!(parse_cmdline(b"/opt/brave/brave --type=renderer --lang=en\0\0\0"), vec!["/opt/brave/brave", "--type=renderer", "--lang=en"]);
+        assert_eq!(
+            parse_cmdline(b"/opt/brave/brave --type=renderer --lang=en\0\0\0"),
+            vec!["/opt/brave/brave", "--type=renderer", "--lang=en"]
+        );
         assert_eq!(parse_cmdline(b"/opt/My App/app\0--x\0"), vec!["/opt/My App/app", "--x"], "a path with a space stays whole");
     }
 
@@ -501,8 +498,7 @@ drm-resident-vram:\t2 MiB\ndrm-engine-gfx:\t1000 ns\ndrm-engine-compute:\t500 ns
 
         // One second later: 2 cores' worth of ticks on a 4-thread machine = 50 %.
         let ticks = 100 + 2 * table.clk_tck as u64;
-        t.file("proc/10/stat", &stat(10, "app", 1, 0, ticks, 500))
-            .file("proc/10/io", "read_bytes: 1000\nwrite_bytes: 1000\n");
+        t.file("proc/10/stat", &stat(10, "app", 1, 0, ticks, 500)).file("proc/10/io", "read_bytes: 1000\nwrite_bytes: 1000\n");
         let (p, _) = table.sample(1.0, 4, Detail::Full);
         assert!((p[0].cpu - 0.5).abs() < 1e-4, "cpu {}", p[0].cpu);
         assert_eq!(p[0].disk_bps, 2000.0);

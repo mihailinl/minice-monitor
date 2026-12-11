@@ -206,10 +206,9 @@ pub fn kde_icon_theme(kdeglobals: &str) -> Option<String> {
         let line = line.trim();
         if line.starts_with('[') {
             in_icons = line == "[Icons]";
-        } else if in_icons
-            && let Some(v) = line.strip_prefix("Theme=") {
-                return Some(v.trim().to_string());
-            }
+        } else if in_icons && let Some(v) = line.strip_prefix("Theme=") {
+            return Some(v.trim().to_string());
+        }
     }
     None
 }
