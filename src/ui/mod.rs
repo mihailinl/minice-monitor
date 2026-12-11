@@ -1,5 +1,6 @@
 //! The window: state, messages, and the three tabs.
 
+mod activate;
 mod bars;
 mod card;
 mod chart;
@@ -147,6 +148,8 @@ pub enum Msg {
     ForceQuit,
     Cancel,
     Poll(Instant),
+    /// A later launch asked this window to show itself (and a tab).
+    Show(crate::single::Show),
 }
 
 pub struct Monitor {
@@ -447,6 +450,20 @@ impl Monitor {
                 }
             }
             Msg::Cancel => self.ending = None,
+            Msg::Show(req) => {
+                if let Some(tab) = Tab::parse(&req.tab) {
+                    self.set_tab(tab);
+                }
+                // A launcher's token raises the window the Wayland way; without
+                // one, KWin's scripting does (elsewhere a token of our own).
+                let token = req.token;
+                return window::run(id, move |w| {
+                    if !token.is_empty() || !activate::kwin_raise() {
+                        activate::activate(w, &token);
+                    }
+                })
+                .discard();
+            }
             Msg::Poll(now) => {
                 if let Some(e) = &mut self.ending
                     && let Phase::Ending(since) = e.phase
@@ -523,6 +540,7 @@ impl Monitor {
             minice_glass::system::subscription().map(|s| Msg::System(Box::new(s))),
             iced::event::listen().map(Msg::Event),
             samples().map(Msg::Sample),
+            show_requests().map(Msg::Show),
         ];
         if self.animating() {
             subs.push(minice_glass::frame_tick(self.frame_ms()).map(|_| Msg::Frame));
@@ -555,6 +573,35 @@ fn samples() -> Subscription<Vec<Arc<Snapshot>>> {
                 });
             });
             while let Some(s) = rx.next().await {
+                if out.send(s).await.is_err() {
+                    return;
+                }
+            }
+        })
+    })
+}
+
+static SHOW: std::sync::Mutex<Option<std::sync::mpsc::Receiver<crate::single::Show>>> = std::sync::Mutex::new(None);
+
+/// Where requests from later launches arrive (see `single`).
+pub fn set_show_requests(rx: std::sync::mpsc::Receiver<crate::single::Show>) {
+    *SHOW.lock().unwrap() = Some(rx);
+}
+
+fn show_requests() -> Subscription<crate::single::Show> {
+    Subscription::run(|| {
+        iced::stream::channel(2, async |mut out: iced::futures::channel::mpsc::Sender<crate::single::Show>| {
+            use iced::futures::{SinkExt, StreamExt};
+            let Some(rx) = SHOW.lock().unwrap().take() else { return };
+            let (tx, mut arx) = iced::futures::channel::mpsc::unbounded();
+            std::thread::spawn(move || {
+                while let Ok(s) = rx.recv() {
+                    if tx.unbounded_send(s).is_err() {
+                        return;
+                    }
+                }
+            });
+            while let Some(s) = arx.next().await {
                 if out.send(s).await.is_err() {
                     return;
                 }

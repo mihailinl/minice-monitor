@@ -1862,6 +1862,11 @@ dependencies = [
  "iced",
  "libc",
  "minice-glass",
+ "raw-window-handle",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
+ "zbus",
 ]
 
 [[package]]

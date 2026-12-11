@@ -1,6 +1,7 @@
 mod data;
 mod format;
 mod history;
+mod single;
 mod ui;
 
 use std::sync::Arc;
@@ -18,7 +19,7 @@ fn main() {
         bench(secs, demand);
         return;
     }
-    let mut tab = ui::Tab::Overview;
+    let mut tab: Option<ui::Tab> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let value = match a.split_once('=') {
@@ -32,7 +33,7 @@ fn main() {
         }
         if let Some(v) = value {
             match ui::Tab::parse(&v) {
-                Some(t) => tab = t,
+                Some(t) => tab = Some(t),
                 None => {
                     eprintln!("minice-monitor: unknown tab '{v}' (overview, processes, history)");
                     std::process::exit(2);
@@ -40,7 +41,16 @@ fn main() {
             }
         }
     }
-    if let Err(e) = ui::run(tab) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let bus = match single::claim(tab.map(|t| t.label()), tx) {
+        single::Claim::Forwarded => return,
+        single::Claim::Primary(conn) => Some(conn),
+        single::Claim::NoBus => None,
+    };
+    ui::set_show_requests(rx);
+    let result = ui::run(tab.unwrap_or_default());
+    drop(bus);
+    if let Err(e) = result {
         eprintln!("minice-monitor: {e}");
         std::process::exit(1);
     }
