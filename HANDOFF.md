@@ -6,10 +6,15 @@
   `cpu` (stat, L3 groups, clock, temp) · `mem` (meminfo, zram) · `gpu` (DRM sysfs, amdgpu.ids/pci.ids names)
   · `net` (/proc/net/dev, "today" state file) · `procs` (per-process table, kept-open /proc files)
   · `apps` (grouping into apps, process tree, labels) · `desktop` (.desktop index, icon lookup)
-  · `kill` (pidfd signals, own-uid targets) · `sampler` (snapshot per tick on a thread; `DEMAND`, `BACKGROUND`).
+  · `kill` (pidfd signals, own-uid targets, `suspended`, `must_keep_running`) · `priority` (nice per thread, what works
+  without root) · `details` (Properties, read once) · `reveal` (FileManager1.ShowItems, else xdg-open) · `disk`
+  (/proc/diskstats, physical whole disks) · `services` (systemd --user over D-Bus: session bus, else $XDG_RUNTIME_DIR/bus;
+  NOT the private socket: zbus 5.19 panics on it) · `sampler` (snapshot per tick on a thread; `DEMAND`, `BACKGROUND`).
 - `history.rs` — 30 min ring buffers + chart bucketing. `format.rs` — number formatting.
-- `ui/` — iced 0.14 on minice-glass: `mod` (state, update, subscriptions, frame rate), `overview`,
-  `processes` (table, tree, End task dialog), `history`, `chart` (gliding canvas), `bars`, `card`, `parts`.
+- `ui/` — iced 0.14 on minice-glass: `mod` (state, update, subscriptions, frame rate, service feed/actions), `overview`,
+  `processes` (table, tree), `history` (4 cards incl. Disk), `services` (tab + its menu), `menu` (row menu, generic
+  `overlay`, submenus), `dialog` (End task / Force quit, Properties, Stop service; shared scrim+card), `chart`, `bars`,
+  `card`, `parts` (segmented, table_pane/table_header/header_plate, scroll_style).
 
 ## Build / run
 - `CARGO_TARGET_DIR=~/buildfs/cargo-targets/minice-monitor TMPDIR=~/buildfs/tmp cargo build --release`
@@ -19,7 +24,11 @@
   it kills only the PID it started (app.pid). Input: `tools/vinput.sh monitor move X Y click left` (logical px).
 - Screenshot: `tools/vplasma.sh shot monitor out.png`; window frame from `tools/vwindows.sh monitor`, ×1.25 for crop.
 - CPU: ticks of `/proc/$(cat app.pid)/stat` fields 14+15 over 20 s; background = click the desktop first.
-- End task tests only on own probes: `systemd-run --user --scope --unit=app-mmprobe-N -- sh -c '...'`.
+- End task tests only on own probes: `systemd-run --user --scope --unit=app-mmprobe-N -- sh -c '...'`. Find it by
+  typing its PID in the search. For Properties/environment screenshots start the probe with `env -i A=b ...`:
+  a probe that inherits the agent's environment would put its variables (tokens) on the screenshot.
+- Services actions only on an own transient unit (`systemd-run --user --unit=mmprobe-svc sh -c 'exit 3'`: it stays
+  listed because it failed; `systemctl --user reset-failed` it after). Never Start/Stop a real service.
 - Stop: `tools/vplasma.sh stop monitor`.
 
 ## Open items (round 2, coordinator 2026-12-11)
@@ -32,6 +41,16 @@
 2. [x] Single instance (D-Bus org.minice.Monitor, 67d4c9a): second launch raises the window and switches tab.
 3. [x] Stock dark Breeze check; End task button clipped at the top — align with search field.
 4. [x] Public README (screenshots) + install.sh / uninstall.sh (~/.local).
+
+## Round 3 (2026-12-11): corners, right-click menu, features
+- [x] Square header corner (d5355e3) + tab veil / dialog scrim follow the window radius (0 when maximized).
+- [x] Row menu (Processes rows, Overview top processes): Open file location, Properties, Suspend/Resume, Priority ›,
+  Copy ›, End task, Force quit. App row = all own processes; process row = its subtree. Suspended badge on rows.
+- [x] Escape reaches the window even from the focused search field (event::listen_with filter `events`).
+- [x] History Disk card; Services tab (user systemd services).
+- [ ] Not done: column picker (6 columns fit; nothing to hide yet), chart-card right-click (nothing natural to put
+  there), per-disk on Overview (the 5-card handoff layout has no room; per-disk rates sit beside History's Disk title).
+- Cost (load ~7, kit HEAD of the day): Services 0.5 % focused / 0.2 % bg; History (4 charts) 2.8 / 0.5.
 
 ## Notes
 - Kit requests filed in ~/dev/minice-glass/REQUESTS.md (damage cost, image tile, glass-watch wakeups, blur-before-resize).
