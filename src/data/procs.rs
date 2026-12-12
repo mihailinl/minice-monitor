@@ -239,7 +239,7 @@ pub struct Table {
 
 /// Swap moves slowly: each process's status is read every this many ticks
 /// (staggered by pid).
-pub const SWAP_EVERY: u64 = 3;
+pub const SWAP_EVERY: u64 = 6;
 
 /// Kernel threads are not shown; their stat is re-checked this rarely, just to
 /// notice a pid that was freed and reused by a user process.
