@@ -125,6 +125,31 @@ pub fn end_task<'a>(t: &Tokens, e: &Ending, now: Instant, window_radius: f32) ->
     frame(t, content, 380.0, e.opened, now, window_radius)
 }
 
+/// Stop a user service? The session keeps running; apps that use the
+/// service may stop working until it starts again.
+pub fn stop_service<'a>(
+    t: &Tokens,
+    s: &crate::data::services::Service,
+    opened: Instant,
+    now: Instant,
+    window_radius: f32,
+) -> Element<'a, Msg> {
+    let danger = t.danger;
+    let brighter = Color { r: (danger.r * 1.08).min(1.0), g: (danger.g * 1.08).min(1.0), b: (danger.b * 1.08).min(1.0), ..danger };
+    let content = column![
+        text(format!("Stop {}?", s.title())).size(17).font(fonts::SEMIBOLD).color(t.ink),
+        text(format!("Apps that use {} may stop working until it starts again.", s.name)).size(14).color(t.muted).line_height(1.5),
+        row![
+            Space::new().width(Length::Fill),
+            cancel(t, "Cancel", Msg::Cancel),
+            pill("Stop", Color::from_rgb8(0x1a, 0x0b, 0x0e), danger, brighter, Some(Msg::SvcStop), true)
+        ]
+        .spacing(8)
+    ]
+    .spacing(16);
+    frame(t, content, 400.0, opened, now, window_radius)
+}
+
 /// The memory line: "412 MB private · 120 MB files · 8 MB shared · 2 MB swap".
 pub fn memory_line(m: &details::Memory) -> String {
     let mut s = format!("{} private · {} files · {} shared", format::mem(m.anon), format::mem(m.file), format::mem(m.shmem));

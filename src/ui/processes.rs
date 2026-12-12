@@ -29,8 +29,13 @@ pub fn fallback_glyph(a: &App) -> &'static str {
 }
 
 pub fn search<'a>(t: &Tokens, value: &str) -> Element<'a, Msg> {
+    search_field(t, value, "Search processes", Msg::Search)
+}
+
+/// The header's search capsule (220 wide, 34 high).
+pub fn search_field<'a>(t: &Tokens, value: &str, placeholder: &str, on_input: fn(String) -> Msg) -> Element<'a, Msg> {
     let (ink, muted, field) = (t.ink, t.muted, t.field);
-    let input = text_input("Search processes", value).on_input(Msg::Search).size(14).padding(0).style(move |_, _| text_input::Style {
+    let input = text_input(placeholder, value).on_input(on_input).size(14).padding(0).style(move |_, _| text_input::Style {
         background: Color::TRANSPARENT.into(),
         border: Border::default(),
         icon: muted,

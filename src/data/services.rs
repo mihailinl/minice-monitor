@@ -117,12 +117,13 @@ pub struct Service {
 
 impl Service {
     /// The name people read: the description, or the unit name without `.service`.
-    pub fn title(&self) -> &str {
-        if self.description.is_empty() { self.short_name() } else { &self.description }
+    pub fn title(&self) -> String {
+        if self.description.is_empty() { self.short_name() } else { self.description.clone() }
     }
 
-    pub fn short_name(&self) -> &str {
-        self.name.strip_suffix(".service").unwrap_or(&self.name)
+    /// The unit name without `.service`, with systemd's `\x2d` escapes undone.
+    pub fn short_name(&self) -> String {
+        unescape(self.name.strip_suffix(".service").unwrap_or(&self.name))
     }
 
     /// Stopping or restarting it would end the session itself: the bus every
@@ -145,11 +146,14 @@ impl Service {
 
 /// Services from loaded units plus installed unit files that are not loaded
 /// (disabled ones), sorted: failed first, then running, then the rest, by title.
+/// Transient units (apps the desktop launched, `systemd-run` commands) are
+/// processes, not services: they are left to the Processes tab unless failed.
 pub fn merge(units: Vec<UnitRow>, files: Vec<(String, String)>, extra: impl Fn(&str) -> (u32, Option<u64>)) -> Vec<Service> {
     let file_state = |name: &str| files.iter().find(|(p, _)| p.rsplit('/').next() == Some(name)).map(|(_, s)| s.as_str());
     let mut out: Vec<Service> = units
         .iter()
         .filter(|u| u.0.ends_with(".service") && u.2 != "not-found")
+        .filter(|u| Status::from(&u.3, &u.4) == Status::Failed || Startup::from(file_state(&u.0), &u.0) != Startup::Transient)
         .map(|u| {
             let status = Status::from(&u.3, &u.4);
             let (main_pid, memory) = if status.active() { extra(&u.0) } else { (0, None) };
@@ -187,6 +191,30 @@ pub fn merge(units: Vec<UnitRow>, files: Vec<(String, String)>, extra: impl Fn(&
         };
         rank(a).cmp(&rank(b)).then_with(|| a.title().to_lowercase().cmp(&b.title().to_lowercase()))
     });
+    out
+}
+
+/// Undoes systemd's unit name escaping (`app-brave\x2dbrowser` → `app-brave-browser`).
+pub fn unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut bytes = Vec::new();
+    let mut rest = s;
+    while let Some(i) = rest.find("\\x") {
+        out.push_str(&rest[..i]);
+        match u8::from_str_radix(rest.get(i + 2..i + 4).unwrap_or(""), 16) {
+            Ok(b) => {
+                bytes.clear();
+                bytes.push(b);
+                out.push_str(&String::from_utf8_lossy(&bytes));
+                rest = &rest[i + 4..];
+            }
+            Err(_) => {
+                out.push_str("\\x");
+                rest = &rest[i + 2..];
+            }
+        }
+    }
+    out.push_str(rest);
     out
 }
 
@@ -307,19 +335,29 @@ mod tests {
             unit("gone.service", "", "not-found", "inactive", "dead"),
             unit("pipewire.socket", "PipeWire socket", "loaded", "active", "listening"),
             unit("setup.service", "One-off setup", "loaded", "active", "exited"),
+            unit("run-u42.service", "[systemd-run] sleep", "loaded", "active", "running"),
+            unit("run-u43.service", "[systemd-run] false", "loaded", "failed", "failed"),
         ];
         let files = vec![
             ("/usr/lib/systemd/user/pipewire.service".to_string(), "enabled".to_string()),
             ("/home/u/.config/systemd/user/syncthing.service".to_string(), "disabled".to_string()),
             ("/usr/lib/systemd/user/foo@.service".to_string(), "static".to_string()),
+            ("/usr/lib/systemd/user/setup.service".to_string(), "static".to_string()),
+            ("/usr/lib/systemd/user/broken.service".to_string(), "enabled".to_string()),
         ];
         let s = merge(units, files, |name| if name == "pipewire.service" { (1234, Some(8 << 20)) } else { (0, None) });
         let names: Vec<&str> = s.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["broken.service", "pipewire.service", "setup.service", "syncthing.service"], "failed, running, done, stopped");
-        assert_eq!((s[1].main_pid, s[1].memory, s[1].startup), (1234, Some(8 << 20), Startup::Enabled));
-        assert_eq!(s[3].title(), "syncthing", "an unloaded file has no description: its name");
-        assert_eq!(s[3].startup, Startup::Disabled);
-        assert_eq!(s[2].main_pid, 0);
+        assert_eq!(
+            names,
+            ["run-u43.service", "broken.service", "pipewire.service", "setup.service", "syncthing.service"],
+            "failed, running, done, stopped; a transient unit only when it failed"
+        );
+        assert_eq!((s[2].main_pid, s[2].memory, s[2].startup), (1234, Some(8 << 20), Startup::Enabled));
+        assert_eq!(s[4].title(), "syncthing", "an unloaded file has no description: its name");
+        assert_eq!(s[4].startup, Startup::Disabled);
+        assert_eq!(s[3].main_pid, 0);
+        assert_eq!(unescape("app-brave\\x2dbrowser@1"), "app-brave-browser@1");
+        assert_eq!(unescape("a\\xZZb"), "a\\xZZb", "not an escape: kept");
     }
 
     /// Reads (only reads) the real user manager: `cargo test -- --ignored`.
@@ -329,7 +367,7 @@ mod tests {
         let m = Manager::connect().expect("user manager");
         let s = m.list().expect("list");
         assert!(!s.is_empty());
-        eprintln!("{} services, {} running, via {}", s.len(), s.iter().filter(|s| s.status == Status::Running).count(), "bus");
+        eprintln!("{} services, {} running", s.len(), s.iter().filter(|s| s.status == Status::Running).count());
     }
 
     #[test]

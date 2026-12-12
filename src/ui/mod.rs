@@ -11,6 +11,7 @@ mod menu;
 mod overview;
 mod parts;
 mod processes;
+mod services;
 
 use crate::data::apps::{App, Key};
 use crate::data::kill::{self, Target};
@@ -42,16 +43,18 @@ pub enum Tab {
     Overview,
     Processes,
     History,
+    Services,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 3] = [Tab::Overview, Tab::Processes, Tab::History];
+    pub const ALL: [Tab; 4] = [Tab::Overview, Tab::Processes, Tab::History, Tab::Services];
 
     pub fn label(self) -> &'static str {
         match self {
             Tab::Overview => "Overview",
             Tab::Processes => "Processes",
             Tab::History => "History",
+            Tab::Services => "Services",
         }
     }
 
@@ -63,7 +66,7 @@ impl Tab {
         match self {
             Tab::Overview => Demand::Top,
             Tab::Processes => Demand::All,
-            Tab::History => Demand::None,
+            Tab::History | Tab::Services => Demand::None,
         }
     }
 }
@@ -162,6 +165,15 @@ pub enum Msg {
     CloseMenu,
     ToggleEnv,
     CloseProps,
+    /// A fresh list of user services, or why there is none.
+    Services(Result<Vec<crate::data::services::Service>, String>),
+    /// A service action finished: its error, if any, and the list after it.
+    SvcDone(Option<String>, Result<Vec<crate::data::services::Service>, String>),
+    SvcSearch(String),
+    SvcSelect(String),
+    SvcMenu(String),
+    /// Stop confirmed in its dialog.
+    SvcStop,
 }
 
 pub struct Monitor {
@@ -189,6 +201,14 @@ pub struct Monitor {
     pub(crate) ending: Option<Ending>,
     menu: Option<menu::RowMenu>,
     props: Option<dialog::Props>,
+    pub(crate) services: Vec<crate::data::services::Service>,
+    /// Why the list is empty or the last action failed.
+    pub(crate) svc_error: Option<String>,
+    pub(crate) svc_search: String,
+    pub(crate) svc_selected: Option<String>,
+    svc_menu: Option<services::SvcMenu>,
+    /// Stop asked for, waiting for its confirmation.
+    svc_stop: Option<(crate::data::services::Service, Instant)>,
     /// The pointer in window coordinates (where a menu opens).
     cursor: Point,
     now: Instant,
@@ -224,6 +244,12 @@ impl Monitor {
             ending: None,
             menu: None,
             props: None,
+            services: Vec::new(),
+            svc_error: None,
+            svc_search: String::new(),
+            svc_selected: None,
+            svc_menu: None,
+            svc_stop: None,
             cursor: Point::ORIGIN,
             now,
         };
@@ -348,6 +374,9 @@ impl Monitor {
     }
 
     fn menu_act(&mut self, a: menu::Act) -> Task<Msg> {
+        if let menu::Act::Service(sa) = a {
+            return self.service_act(sa);
+        }
         let Some(m) = self.menu.clone() else { return Task::none() };
         let root = Root::system();
         if let menu::Act::Open(sub) = a {
@@ -379,8 +408,37 @@ impl Monitor {
             menu::Act::CopyCommand => return iced::clipboard::write(m.cmdline),
             menu::Act::EndTask => self.ask_end(&m.pick, false),
             menu::Act::ForceQuit => self.ask_end(&m.pick, true),
+            menu::Act::Service(_) => {}
         }
         Task::none()
+    }
+
+    /// A menu or dialog is over the window.
+    fn overlay_open(&self) -> bool {
+        self.ending.is_some() || self.props.is_some() || self.menu.is_some() || self.svc_menu.is_some() || self.svc_stop.is_some()
+    }
+
+    fn service_act(&mut self, a: menu::SvcAct) -> Task<Msg> {
+        use crate::data::services::Action;
+        let Some(m) = self.svc_menu.take() else { return Task::none() };
+        let s = m.service;
+        let action = match a {
+            menu::SvcAct::CopyName => return iced::clipboard::write(s.name),
+            menu::SvcAct::ShowProcess => {
+                self.search = s.main_pid.to_string();
+                self.set_tab(Tab::Processes);
+                return Task::none();
+            }
+            menu::SvcAct::Stop => {
+                self.svc_stop = Some((s, Instant::now()));
+                return Task::none();
+            }
+            menu::SvcAct::Start => Action::Start,
+            menu::SvcAct::Restart => Action::Restart,
+            menu::SvcAct::Enable => Action::Enable,
+            menu::SvcAct::Disable => Action::Disable,
+        };
+        run_service_action(s.name, action)
     }
 
     /// Opens Properties for `pick`: the app's leader, or the row's process.
@@ -408,13 +466,18 @@ impl Monitor {
         let now = Instant::now();
         let reduced = motion::reduced();
         let tab = now.saturating_duration_since(self.tab_at) < TAB_FADE && !reduced;
-        let dialog = [self.ending.as_ref().map(|e| e.opened), self.props.as_ref().map(|p| p.opened)]
+        let dialog = [self.ending.as_ref().map(|e| e.opened), self.props.as_ref().map(|p| p.opened), self.svc_stop.as_ref().map(|s| s.1)]
             .into_iter()
             .flatten()
             .any(|at| now.saturating_duration_since(at) < DIALOG_IN)
             && !reduced;
-        let menu = self.menu.as_ref().is_some_and(|m| now.saturating_duration_since(m.opened) < menu::MENU_IN) && !reduced;
-        let glide = self.tab != Tab::Processes && self.moving() && now.saturating_duration_since(self.sample_at) < GLIDE;
+        let menu = [self.menu.as_ref().map(|m| m.opened), self.svc_menu.as_ref().map(|m| m.opened)]
+            .into_iter()
+            .flatten()
+            .any(|at| now.saturating_duration_since(at) < menu::MENU_IN)
+            && !reduced;
+        let glide =
+            matches!(self.tab, Tab::Overview | Tab::History) && self.moving() && now.saturating_duration_since(self.sample_at) < GLIDE;
         let tweens = self.tab == Tab::Overview && self.moving() && now.saturating_duration_since(self.sample_at) < EASE;
         tab || dialog || menu || glide || tweens
     }
@@ -425,7 +488,7 @@ impl Monitor {
     /// History's 5 and 30 minute charts move a few pixels a second: 8 and 4 fps.
     fn frame_ms(&self) -> u64 {
         let now = Instant::now();
-        if now.saturating_duration_since(self.tab_at) < TAB_FADE || self.ending.is_some() || self.props.is_some() || self.menu.is_some() {
+        if now.saturating_duration_since(self.tab_at) < TAB_FADE || self.overlay_open() {
             return 16;
         }
         match (self.tab, self.range) {
@@ -483,9 +546,13 @@ impl Monitor {
                 Event::Mouse(iced::mouse::Event::CursorMoved { position }) => self.cursor = position,
                 Event::Keyboard(iced::keyboard::Event::KeyPressed { key, modifiers, .. }) => {
                     use iced::keyboard::{Key, key::Named};
-                    let calm = self.ending.is_none() && self.props.is_none() && self.menu.is_none();
+                    let calm = !self.overlay_open();
                     match key {
-                        Key::Named(Named::Escape) if self.menu.is_some() => self.menu = None,
+                        Key::Named(Named::Escape) if self.menu.is_some() || self.svc_menu.is_some() => {
+                            self.menu = None;
+                            self.svc_menu = None;
+                        }
+                        Key::Named(Named::Escape) if self.svc_stop.is_some() => self.svc_stop = None,
                         Key::Named(Named::Escape) if self.ending.is_some() => self.ending = None,
                         Key::Named(Named::Escape) if self.props.is_some() => self.props = None,
                         Key::Named(Named::Delete) if self.tab == Tab::Processes && calm => {
@@ -529,7 +596,7 @@ impl Monitor {
                 }
             }
             Msg::RowMenu(pick) => {
-                if self.ending.is_none() && self.props.is_none() {
+                if !self.overlay_open() {
                     if self.tab == Tab::Processes {
                         self.selected = Some(pick.clone());
                     }
@@ -542,7 +609,40 @@ impl Monitor {
                     m.sub = sub;
                 }
             }
-            Msg::CloseMenu => self.menu = None,
+            Msg::CloseMenu => {
+                self.menu = None;
+                self.svc_menu = None;
+            }
+            Msg::Services(r) => match r {
+                Ok(list) => {
+                    self.services = list;
+                    if self.svc_error.as_deref().is_some_and(|e| e.starts_with("The user service")) {
+                        self.svc_error = None;
+                    }
+                }
+                Err(e) => self.svc_error = Some(e),
+            },
+            Msg::SvcDone(err, list) => {
+                self.svc_error = err;
+                if let Ok(list) = list {
+                    self.services = list;
+                }
+            }
+            Msg::SvcSearch(s) => self.svc_search = s,
+            Msg::SvcSelect(n) => self.svc_selected = Some(n),
+            Msg::SvcMenu(name) => {
+                if !self.overlay_open()
+                    && let Some(s) = self.services.iter().find(|s| s.name == name)
+                {
+                    self.svc_selected = Some(name);
+                    self.svc_menu = Some(services::SvcMenu { service: s.clone(), at: self.cursor, opened: Instant::now() });
+                }
+            }
+            Msg::SvcStop => {
+                if let Some((s, _)) = self.svc_stop.take() {
+                    return run_service_action(s.name, crate::data::services::Action::Stop);
+                }
+            }
             Msg::ToggleEnv => {
                 if let Some(p) = &mut self.props {
                     p.show_env = !p.show_env;
@@ -561,7 +661,10 @@ impl Monitor {
                     e.phase = Phase::Ending(Instant::now() - GRACE + Duration::from_millis(800));
                 }
             }
-            Msg::Cancel => self.ending = None,
+            Msg::Cancel => {
+                self.ending = None;
+                self.svc_stop = None;
+            }
             Msg::Show(req) => {
                 if let Some(tab) = Tab::parse(&req.tab) {
                     self.set_tab(tab);
@@ -612,6 +715,7 @@ impl Monitor {
                 controls.push(processes::end_button(t, self.end_targets().is_some()));
             }
             Tab::History => controls.push(history::ranges(t, self.range)),
+            Tab::Services => controls.push(services::search(t, &self.svc_search)),
             Tab::Overview => {}
         }
         let header = titlebar::arrange(&g.plan, tile, left, right, controls);
@@ -620,6 +724,7 @@ impl Monitor {
             Tab::Overview => overview::view(self, self.size.width - 28.0),
             Tab::Processes => processes::view(self),
             Tab::History => history::view(self),
+            Tab::Services => services::view(self),
         };
         // Tabs cross-fade 340 ms from 8 px lower: the new view slides up while
         // a veil of the window colour over it clears.
@@ -645,8 +750,14 @@ impl Monitor {
         if let Some(e) = &self.ending {
             layers = layers.push(dialog::end_task(t, e, self.now, corner));
         }
+        if let Some((s, opened)) = &self.svc_stop {
+            layers = layers.push(dialog::stop_service(t, s, *opened, self.now, corner));
+        }
         if let Some(m) = &self.menu {
             layers = layers.push(menu::view(t, m, self.size, self.now));
+        }
+        if let Some(m) = &self.svc_menu {
+            layers = layers.push(services::view_menu(t, m, self.size, self.now));
         }
         frame::glass_frame(layers, g.frame_look(), Msg::Resize).into()
     }
@@ -664,7 +775,84 @@ impl Monitor {
         if matches!(self.ending.as_ref().map(|e| &e.phase), Some(Phase::Ending(_))) {
             subs.push(minice_glass::frame_tick(250).map(Msg::Poll));
         }
+        if self.tab == Tab::Services {
+            subs.push(service_feed().map(Msg::Services));
+        }
         Subscription::batch(subs)
+    }
+}
+
+/// The user's services every 3 s (9 s in the background) while the tab is
+/// shown; the thread ends when the tab is left.
+fn service_feed() -> Subscription<Result<Vec<crate::data::services::Service>, String>> {
+    type List = Result<Vec<crate::data::services::Service>, String>;
+    Subscription::run(|| {
+        iced::stream::channel(1, async |mut out: iced::futures::channel::mpsc::Sender<List>| {
+            use iced::futures::{SinkExt, StreamExt};
+            let (tx, mut rx) = iced::futures::channel::mpsc::unbounded::<List>();
+            std::thread::spawn(move || {
+                let mut manager = None;
+                loop {
+                    if manager.is_none() {
+                        manager = crate::data::services::Manager::connect().ok();
+                    }
+                    let r = match &manager {
+                        Some(m) => m.list().map_err(|e| {
+                            manager = None;
+                            format!("The user service manager stopped answering ({e})")
+                        }),
+                        None => Err("The user service manager (systemd --user) is not reachable".into()),
+                    };
+                    if tx.unbounded_send(r).is_err() {
+                        return;
+                    }
+                    let wait = if BACKGROUND.load(Ordering::Relaxed) { 9 } else { 3 };
+                    std::thread::sleep(Duration::from_secs(wait));
+                }
+            });
+            while let Some(r) = rx.next().await {
+                if out.send(r).await.is_err() {
+                    return;
+                }
+            }
+        })
+    })
+}
+
+/// Does `action` to a user service off the UI thread, then lists again.
+fn run_service_action(name: String, action: crate::data::services::Action) -> Task<Msg> {
+    Task::future(async move {
+        let (tx, rx) = iced::futures::channel::oneshot::channel();
+        std::thread::spawn(move || {
+            let r = crate::data::services::Manager::connect().map_err(|e| e.to_string()).map(|m| {
+                let err = m.act(&name, action).err().map(|e| format!("Could not {} {name}: {}", verb(action), short_error(&e)));
+                (err, m.list().map_err(|e| e.to_string()))
+            });
+            let _ = tx.send(match r {
+                Ok((err, list)) => Msg::SvcDone(err, list),
+                Err(e) => Msg::SvcDone(Some(e.clone()), Err(e)),
+            });
+        });
+        rx.await.unwrap_or(Msg::Frame)
+    })
+}
+
+fn verb(a: crate::data::services::Action) -> &'static str {
+    use crate::data::services::Action;
+    match a {
+        Action::Start => "start",
+        Action::Stop => "stop",
+        Action::Restart => "restart",
+        Action::Enable => "enable",
+        Action::Disable => "disable",
+    }
+}
+
+/// The readable part of a D-Bus error: its message, without the error name.
+fn short_error(e: &zbus::Error) -> String {
+    match e {
+        zbus::Error::MethodError(_, Some(msg), _) => msg.clone(),
+        other => other.to_string(),
     }
 }
 

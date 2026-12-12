@@ -42,6 +42,21 @@ pub enum Act {
     CopyCommand,
     EndTask,
     ForceQuit,
+    /// On a row of the Services table.
+    Service(SvcAct),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SvcAct {
+    Start,
+    Stop,
+    Restart,
+    /// Switch "start at login" on or off.
+    Enable,
+    Disable,
+    CopyName,
+    /// Find its main process in Processes.
+    ShowProcess,
 }
 
 /// One line of a menu.
@@ -61,24 +76,30 @@ pub enum Item {
     Note(&'static str),
 }
 
-fn act(glyph: &'static str, label: &'static str, act: Act) -> Item {
+pub fn act(glyph: &'static str, label: &'static str, act: Act) -> Item {
     Item::Act { glyph, label, hint: String::new(), act, danger: false, enabled: true, checked: false }
 }
 
 impl Item {
-    fn hint(mut self, h: impl Into<String>) -> Item {
+    pub fn hint(mut self, h: impl Into<String>) -> Item {
         if let Item::Act { hint, .. } = &mut self {
             *hint = h.into();
         }
         self
     }
-    fn enabled(mut self, on: bool) -> Item {
+    pub fn enabled(mut self, on: bool) -> Item {
         if let Item::Act { enabled, .. } = &mut self {
             *enabled = on;
         }
         self
     }
-    fn danger(mut self) -> Item {
+    pub fn checked(mut self, on: bool) -> Item {
+        if let Item::Act { checked, .. } = &mut self {
+            *checked = on;
+        }
+        self
+    }
+    pub fn danger(mut self) -> Item {
         if let Item::Act { danger, .. } = &mut self {
             *danger = true;
         }
@@ -189,11 +210,9 @@ impl RowMenu {
                 let mut v: Vec<Item> = priority::LEVELS
                     .iter()
                     .map(|&(label, nice)| {
-                        let mut it = act("", label, Act::Priority(nice)).enabled(priority::allowed(nice, self.nice_max, self.floor));
-                        if let Item::Act { checked, .. } = &mut it {
-                            *checked = self.nice.is_some_and(|n| priority::LEVELS[priority::level_of(n)].1 == nice);
-                        }
-                        it
+                        act("", label, Act::Priority(nice))
+                            .enabled(priority::allowed(nice, self.nice_max, self.floor))
+                            .checked(self.nice.is_some_and(|n| priority::LEVELS[priority::level_of(n)].1 == nice))
                     })
                     .collect();
                 if priority::LEVELS.iter().any(|&(_, n)| !priority::allowed(n, self.nice_max, self.floor)) {
@@ -325,17 +344,29 @@ fn plate<'a>(t: &Tokens, items: &[Item], width: f32, sub_of: Option<Sub>, open: 
 /// The menu over the window: a full-window catcher (a click elsewhere only
 /// closes it), the plate, and the open submenu.
 pub fn view<'a>(t: &Tokens, menu: &RowMenu, window: Size, now: Instant) -> Element<'a, Msg> {
-    let p = motion::progress(menu.opened, MENU_IN, now);
+    overlay(t, menu.items(), menu.sub.map(|s| (s, menu.sub_items(s))), menu.at, menu.opened, window, now)
+}
+
+/// Any menu: `items` opened at `at` (flipping at the window's edges), and the
+/// open submenu beside its parent line.
+pub fn overlay<'a>(
+    t: &Tokens,
+    items: Vec<Item>,
+    sub: Option<(Sub, Vec<Item>)>,
+    at: Point,
+    opened: Instant,
+    window: Size,
+    now: Instant,
+) -> Element<'a, Msg> {
+    let p = motion::progress(opened, MENU_IN, now);
     let t = &t.faded(p);
-    let items = menu.items();
     let h = height(&items);
-    let o = origin(menu.at, Size::new(MENU_W, h), window);
+    let o = origin(at, Size::new(MENU_W, h), window);
     let lift = 4.0 * (1.0 - p);
-    let y = o.y + if o.y < menu.at.y { lift } else { -lift };
+    let y = o.y + if o.y < at.y { lift } else { -lift };
     let catcher = mouse_area(Space::new().width(Length::Fill).height(Length::Fill)).on_press(Msg::CloseMenu).on_right_press(Msg::CloseMenu);
-    let mut layers = stack![opaque(catcher), pin(plate(t, &items, MENU_W, None, menu.sub)).x(o.x).y(y)];
-    if let Some(sub) = menu.sub {
-        let sub_items = menu.sub_items(sub);
+    let mut layers = stack![opaque(catcher), pin(plate(t, &items, MENU_W, None, sub.as_ref().map(|s| s.0))).x(o.x).y(y)];
+    if let Some((sub, sub_items)) = sub {
         let parent = items.iter().position(|it| matches!(it, Item::Act { act: Act::Open(s), .. } if *s == sub)).unwrap_or(0);
         let so = sub_origin(Point::new(o.x, y), item_top(&items, parent), Size::new(SUB_W, height(&sub_items)), window);
         layers = layers.push(pin(plate(t, &sub_items, SUB_W, Some(sub), None)).x(so.x).y(so.y));
