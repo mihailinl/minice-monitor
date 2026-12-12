@@ -209,9 +209,13 @@ pub fn systemd_size(b: u64) -> String {
     }
 }
 
-/// Monitor's drop-in for the app called `name`.
+/// Monitor's drop-in for the app called `name`. The name goes into a
+/// comment, so it is cut to one line without control characters: a name
+/// taken from a command line (`python3 -c "…"`) can hold newlines, and a
+/// second line would be read as settings.
 pub fn dropin_text(name: &str, dir_name: &str, s: Settings) -> String {
     let section = if dir_name.contains(".service.d") { "Service" } else { "Scope" };
+    let name: String = name.lines().next().unwrap_or("").chars().filter(|c| !c.is_control()).take(80).collect();
     let mut out = format!(
         "{HEADER}\n# {name}: every launch of {}. Monitor edits or removes only files that start with the line above.\n[{section}]\n",
         dropin_pattern(dir_name)
@@ -586,6 +590,9 @@ ActiveState=active\nMemoryLow=2147483648\nMemorySwapMax=0\n";
         assert!(t.contains("app-flatpak-com.discordapp.Discord-*.scope"));
         assert_eq!(parse_own(&t), Some(s));
         assert!(dropin_text("Dolphin", "app-org.kde.dolphin@.service.d", s).contains("[Service]"));
+        let evil = dropin_text("x=1\nMemorySwapMax=max\r[Unit]", "app-x-.scope.d", s);
+        assert_eq!(evil.lines().filter(|l| !l.starts_with('#')).count(), 3, "the name stays in its comment line: {evil}");
+        assert_eq!(parse_own(&evil), Some(s));
         let hand = "# Discord не уходит в swap\n[Scope]\nMemorySwapMax=0\nMemoryLow=2G\n";
         assert!(!is_ours(hand));
         assert_eq!(parse_own(hand), None, "a hand-written drop-in is never Monitor's");
