@@ -413,6 +413,7 @@ mod tests {
             pid,
             ppid,
             comm: comm.into(),
+            state: 'S',
             start: pid as u64,
             fixed: Arc::new(Fixed { cgroup: cgroup.into(), cwd: Some(format!("dir{pid}")), ..Default::default() }),
             cpu,

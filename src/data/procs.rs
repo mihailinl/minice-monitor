@@ -27,6 +27,8 @@ pub struct StatLine {
     /// utime + stime, in clock ticks.
     pub cpu_ticks: u64,
     pub threads: u32,
+    /// -20 (highest priority) … 19 (lowest).
+    pub nice: i32,
     pub start: u64,
     pub rss_pages: u64,
 }
@@ -46,6 +48,7 @@ pub fn parse_stat_line(s: &str) -> Option<StatLine> {
         flags: n(6)?,
         cpu_ticks: n(11)? + n(12)?,
         threads: n(17)? as u32,
+        nice: f.get(16)?.parse().ok()?,
         start: n(19)?,
         rss_pages: n(21)?,
     })
@@ -126,6 +129,8 @@ pub struct Process {
     pub pid: u32,
     pub ppid: u32,
     pub comm: String,
+    /// `stat` state letter: `R` running, `S` sleeping, `T` stopped (suspended), …
+    pub state: char,
     pub start: u64,
     pub fixed: Arc<Fixed>,
     /// Share of the whole machine (all threads), 0–1.
@@ -352,6 +357,7 @@ impl Table {
                 pid,
                 ppid: st.ppid,
                 comm: st.comm,
+                state: st.state,
                 start: st.start,
                 fixed: entry.fixed.clone(),
                 cpu: (cpu as f32).clamp(0.0, 1.0),
@@ -451,6 +457,9 @@ mod tests {
         let l = parse_stat_line(&s).unwrap();
         assert_eq!(l.comm, "Web (Content) 2");
         assert_eq!((l.pid, l.ppid, l.cpu_ticks, l.threads, l.start, l.rss_pages), (42, 1, 120, 3, 9999, 250));
+        assert_eq!((l.state, l.nice), ('S', 0));
+        let reniced = s.replace(" 20 0 3 0 ", " 39 19 3 0 ");
+        assert_eq!(parse_stat_line(&reniced).unwrap().nice, 19);
         assert_eq!(parse_stat_line("garbage"), None);
     }
 

@@ -80,6 +80,48 @@ pub fn signal(root: &Root, targets: &[Target], sig: i32) -> Report {
     r
 }
 
+/// Suspended (stopped) right now: every target that is still alive is in state `T`.
+pub fn suspended(root: &Root, targets: &[Target]) -> bool {
+    let mut any = false;
+    for &t in targets {
+        match start_of(root, t.pid) {
+            Some((start, state)) if start == t.start && state != 'Z' && state != 'X' => {
+                if state != 'T' && state != 't' {
+                    return false;
+                }
+                any = true;
+            }
+            _ => {}
+        }
+    }
+    any
+}
+
+/// The compositor, display server and shell: suspending one of these
+/// freezes the whole desktop, and nobody could click Resume.
+const FREEZES_DESKTOP: &[&str] = &[
+    "kwin_wayland",
+    "kwin_wayland_wr",
+    "kwin_x11",
+    "plasmashell",
+    "gnome-shell",
+    "mutter",
+    "Xwayland",
+    "Xorg",
+    "sway",
+    "Hyprland",
+    "niri",
+    "labwc",
+    "weston",
+    "cosmic-comp",
+    "river",
+];
+
+/// Would suspending this process freeze the desktop (or this window)?
+pub fn freezes_desktop(p: &Process, me: u32) -> bool {
+    p.pid == me || FREEZES_DESKTOP.contains(&p.comm.as_str())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,6 +196,7 @@ mod tests {
             pid,
             ppid: 1,
             comm: "x".into(),
+            state: 'S',
             start: 7,
             fixed: Arc::new(Fixed { uid, ..Default::default() }),
             cpu: 0.0,
@@ -165,6 +208,49 @@ mod tests {
         assert_eq!(own_targets(&procs, 1000), vec![Target { pid: 10, start: 7 }, Target { pid: 12, start: 7 }]);
         assert!(own_targets(&procs[1..2], 1000).is_empty());
         assert_eq!(own_targets(&procs, 0).len(), 3, "root may end anything");
+    }
+
+    #[test]
+    fn stop_and_continue_our_own_sleep() {
+        let root = Root::system();
+        let mut child = Command::new("sleep").arg("1000").spawn().unwrap();
+        let t = target(&child);
+        assert!(!suspended(&root, &[t]));
+        assert_eq!(signal(&root, &[t], libc::SIGSTOP).sent, 1);
+        let until = Instant::now() + Duration::from_secs(5);
+        while !suspended(&root, &[t]) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(suspended(&root, &[t]));
+        assert_eq!(signal(&root, &[t], libc::SIGCONT).sent, 1);
+        let until = Instant::now() + Duration::from_secs(5);
+        while suspended(&root, &[t]) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!suspended(&root, &[t]));
+        assert!(!suspended(&root, &[]), "nothing alive is not suspended");
+        child.kill().unwrap();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn compositor_and_self_are_not_suspended() {
+        use crate::data::procs::Fixed;
+        let p = |pid: u32, comm: &str| Process {
+            pid,
+            ppid: 1,
+            comm: comm.into(),
+            state: 'S',
+            start: 1,
+            fixed: std::sync::Arc::new(Fixed::default()),
+            cpu: 0.0,
+            mem: 0,
+            disk_bps: 0.0,
+            gpu: 0.0,
+        };
+        assert!(freezes_desktop(&p(5, "kwin_wayland"), 99));
+        assert!(freezes_desktop(&p(99, "minice-monitor"), 99), "this window");
+        assert!(!freezes_desktop(&p(5, "steam"), 99));
     }
 
     #[test]

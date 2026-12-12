@@ -6,11 +6,14 @@
 pub mod apps;
 pub mod cpu;
 pub mod desktop;
+pub mod details;
 pub mod gpu;
 pub mod kill;
 pub mod mem;
 pub mod net;
+pub mod priority;
 pub mod procs;
+pub mod reveal;
 pub mod sampler;
 mod text;
 
