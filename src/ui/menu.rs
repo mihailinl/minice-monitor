@@ -111,7 +111,9 @@ pub struct RowMenu {
     pub targets: Vec<Target>,
     pub suspended: bool,
     /// Suspending would freeze the desktop (compositor, shell, this window).
-    pub freezes: bool,
+    /// Why suspending is not offered ("Desktop", "This window"): the
+    /// compositor, the shell or this window is among the processes.
+    pub keep_running: Option<&'static str>,
     /// The highest nice among the targets, and the lead's own.
     pub nice_max: i32,
     pub nice: Option<i32>,
@@ -152,7 +154,7 @@ impl RowMenu {
                 .map(|p| p.to_string_lossy().trim_end_matches(" (deleted)").into())
                 .filter(|p: &PathBuf| p.is_absolute() && p.exists()),
             suspended: kill::suspended(&root, &targets),
-            freezes: procs.iter().any(|p| kill::freezes_desktop(p, self_pid)),
+            keep_running: procs.iter().find_map(|p| kill::must_keep_running(p, self_pid)),
             nice_max: nices.iter().copied().max().unwrap_or(0),
             nice: priority::nice_of(&root, lead),
             floor: priority::floor(),
@@ -166,13 +168,13 @@ impl RowMenu {
         let pause = if self.suspended {
             act(glyph::PLAY, "Resume", Act::Resume)
         } else {
-            act(glyph::PAUSE, "Suspend", Act::Suspend).hint(if self.freezes { "Desktop" } else { "" })
+            act(glyph::PAUSE, "Suspend", Act::Suspend).hint(self.keep_running.unwrap_or(""))
         };
         vec![
             act(glyph::FOLDER, "Open file location", Act::Reveal).enabled(self.exe.is_some()),
             act(glyph::INFO, "Properties", Act::Properties).hint("Alt+Enter"),
             Item::Sep,
-            pause.enabled(mine && !self.freezes),
+            pause.enabled(mine && self.keep_running.is_none()),
             act(glyphs::PRIORITY, "Priority", Act::Open(Sub::Priority)).enabled(mine),
             act(glyph::COPY, "Copy", Act::Open(Sub::Copy)),
             Item::Sep,
@@ -358,7 +360,7 @@ mod tests {
             exe: Some("/usr/bin/steam".into()),
             targets: vec![Target { pid: 42, start: 1 }],
             suspended: false,
-            freezes: false,
+            keep_running: None,
             nice_max: 0,
             nice: Some(0),
             floor: 20,
@@ -381,7 +383,9 @@ mod tests {
         assert!(enabled(&items, "Properties") && enabled(&items, "Copy"), "looking is always allowed");
         assert!(!enabled(&items, "Open file location"), "no executable to show");
         assert!(enabled(&RowMenu { suspended: true, ..menu() }.items(), "Resume"));
-        assert!(!enabled(&RowMenu { freezes: true, ..menu() }.items(), "Suspend"), "the compositor stays running");
+        let kwin = RowMenu { keep_running: Some("Desktop"), ..menu() }.items();
+        assert!(!enabled(&kwin, "Suspend"), "the compositor stays running");
+        assert!(kwin.iter().any(|it| matches!(it, Item::Act { label: "Suspend", hint, .. } if hint == "Desktop")), "and says why");
     }
 
     #[test]

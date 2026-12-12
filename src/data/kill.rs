@@ -117,9 +117,16 @@ const FREEZES_DESKTOP: &[&str] = &[
     "river",
 ];
 
-/// Would suspending this process freeze the desktop (or this window)?
-pub fn freezes_desktop(p: &Process, me: u32) -> bool {
-    p.pid == me || FREEZES_DESKTOP.contains(&p.comm.as_str())
+/// Why this process must not be suspended, in a word for the menu: it is
+/// this window ("This window"), or the desktop would freeze ("Desktop").
+pub fn must_keep_running(p: &Process, me: u32) -> Option<&'static str> {
+    if p.pid == me {
+        Some("This window")
+    } else if FREEZES_DESKTOP.contains(&p.comm.as_str()) {
+        Some("Desktop")
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -248,9 +255,9 @@ mod tests {
             disk_bps: 0.0,
             gpu: 0.0,
         };
-        assert!(freezes_desktop(&p(5, "kwin_wayland"), 99));
-        assert!(freezes_desktop(&p(99, "minice-monitor"), 99), "this window");
-        assert!(!freezes_desktop(&p(5, "steam"), 99));
+        assert_eq!(must_keep_running(&p(5, "kwin_wayland"), 99), Some("Desktop"));
+        assert_eq!(must_keep_running(&p(99, "minice-monitor"), 99), Some("This window"));
+        assert_eq!(must_keep_running(&p(5, "steam"), 99), None);
     }
 
     #[test]
