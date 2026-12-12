@@ -44,18 +44,35 @@ pub fn label_is_pump(label: &str) -> bool {
     l.contains("pump") || l.contains("aio") || l.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == "wp")
 }
 
-/// Boards whose pump header is known: (board vendor, board name, chip, fan number). nct6775's fans carry no labels,
-/// so the header comes from the board and its `sensors` output: on the owner's ASRock B850M Pro RS WiFi (nct6799)
-/// fan1 turns at 5,555-5,844 RPM at 92 % duty, which no fan does: the AIO pump on CPU_FAN2/WP (2026-12-12).
-pub const BOARD_PUMPS: &[(&str, &str, &str, Option<u32>)] = &[
-    ("ASRock", "B850M Pro RS WiFi", "nct6799", Some(1)),
-    ("ASRock", "B850M Pro RS", "nct6799", Some(1)),
+/// What a board's table knows about one of its headers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Header {
+    /// The liquid cooler's pump.
+    Pump,
+    /// The fans that cool the CPU (with an AIO: the radiator's), under this default name.
+    CpuFan(&'static str),
+}
+
+/// One row of the board table: board vendor, board names (DMI `board_name`), chip, fan number, what is on it.
+pub type BoardHeader = (&'static str, &'static [&'static str], &'static str, u32, Header);
+
+/// Boards whose headers are known. nct6775's fans carry no labels, so a header's role comes from the board and its
+/// `sensors` output. The owner's ASRock B850M Pro RS WiFi (nct6799), 2026-12-12: fan1 turns at 5,555-5,844 RPM at
+/// 92 % duty, which no fan does: the AIO pump (CPU_FAN2/WP); fan2 (1,534-1,708 RPM) is the radiator's fans, the
+/// CPU's fans with an AIO. Others stay "Fan N" for the user to rename.
+pub const BOARD_HEADERS: &[BoardHeader] = &[
+    ("ASRock", &["B850M Pro RS WiFi", "B850M Pro RS"], "nct6799", 1, Header::Pump),
+    ("ASRock", &["B850M Pro RS WiFi", "B850M Pro RS"], "nct6799", 2, Header::CpuFan("Radiator")),
 ];
 
-/// The board's pump header from `table`, if this board, chip and fan are in it.
-pub fn board_pump(table: &[(&str, &str, &str, Option<u32>)], board: &Board, chip: &str, fan: u32) -> bool {
-    table.iter().any(|(vendor, name, c, n)| {
-        board.vendor.eq_ignore_ascii_case(vendor) && board.name.eq_ignore_ascii_case(name) && chip.starts_with(c) && *n == Some(fan)
+/// What `table` says about this board's chip and fan.
+pub fn board_header(table: &[BoardHeader], board: &Board, chip: &str, fan: u32) -> Option<Header> {
+    table.iter().find_map(|(vendor, names, c, n, h)| {
+        (board.vendor.eq_ignore_ascii_case(vendor)
+            && names.iter().any(|name| board.name.eq_ignore_ascii_case(name))
+            && chip == *c
+            && *n == fan)
+            .then_some(*h)
     })
 }
 
@@ -72,8 +89,32 @@ pub fn read_board(root: &Root) -> Board {
 }
 
 /// The detected kind of a sensor: its label first, then the board's table.
-pub fn detect(label: Option<&str>, board: &Board, chip: &str, fan: u32) -> Kind {
-    if label.is_some_and(label_is_pump) || board_pump(BOARD_PUMPS, board, chip, fan) { Kind::Pump } else { Kind::Fan }
+pub fn detect(label: Option<&str>, header: Option<Header>) -> Kind {
+    if label.is_some_and(label_is_pump) || header == Some(Header::Pump) { Kind::Pump } else { Kind::Fan }
+}
+
+/// A label that names the CPU's fan ("CPU_FAN1", "CPU Fan"; not a pump header such as "CPU_FAN2/WP").
+pub fn label_is_cpu(label: &str) -> bool {
+    label.to_ascii_lowercase().contains("cpu") && !label_is_pump(label)
+}
+
+/// Where the CPU fan's role comes from, strongest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CpuSource {
+    Table,
+    Label,
+}
+
+/// The fan that holds the CPU-fan role: the user's pick, else the board table's, else one labelled CPU, else none
+/// (no guessing). Never a pump, never a graphics card.
+pub fn cpu_fan<'a>(fans: &'a [Fan], picked: Option<&str>, kind_of: impl Fn(&Fan) -> Kind) -> Option<&'a Fan> {
+    let can = |f: &&Fan| !f.gpu && kind_of(f) == Kind::Fan;
+    if let Some(key) = picked
+        && let Some(f) = fans.iter().filter(can).find(|f| &*f.key == key)
+    {
+        return Some(f);
+    }
+    fans.iter().filter(can).filter(|f| f.cpu.is_some()).min_by_key(|f| f.cpu)
 }
 
 /// One fan sensor, found once and read every tick.
@@ -89,6 +130,8 @@ pub struct Sensor {
     pub gpu: bool,
     /// Detected (label, board table); the user's choice is applied by `resolve`.
     pub kind: Kind,
+    /// Whether the table or the label says this is the CPU's fan (`cpu_fan` decides).
+    pub cpu: Option<CpuSource>,
     input: PathBuf,
     max_file: PathBuf,
     /// A coolant temperature on the same chip (AIO drivers: "Coolant temp", "Liquid temperature"), for a pump.
@@ -103,6 +146,7 @@ pub struct Fan {
     pub label: Arc<str>,
     pub gpu: bool,
     pub kind: Kind,
+    pub cpu: Option<CpuSource>,
     pub rpm: u32,
     /// `fan*_max` when the chip reports one.
     pub max: Option<u32>,
@@ -140,11 +184,18 @@ pub fn find(root: &Root) -> Vec<Sensor> {
                 continue;
             };
             let own = text::read(&path.join(format!("fan{n}_label"))).map(|l| l.trim().to_string()).filter(|l| !l.is_empty());
-            let kind = if gpu { Kind::Fan } else { detect(own.as_deref(), &board, &chip, n) };
-            let label = own.unwrap_or_else(|| match (gpu, kind) {
-                (true, _) => "GPU".into(),
-                (false, Kind::Pump) => "Pump".into(),
-                (false, Kind::Fan) => format!("Fan {n}"),
+            let header = if gpu { None } else { board_header(BOARD_HEADERS, &board, &chip, n) };
+            let kind = if gpu { Kind::Fan } else { detect(own.as_deref(), header) };
+            let cpu = match header {
+                Some(Header::CpuFan(_)) => Some(CpuSource::Table),
+                _ if !gpu && own.as_deref().is_some_and(label_is_cpu) => Some(CpuSource::Label),
+                _ => None,
+            };
+            let label = own.unwrap_or_else(|| match (gpu, kind, header) {
+                (true, _, _) => "GPU".into(),
+                (false, Kind::Pump, _) => "Pump".into(),
+                (false, Kind::Fan, Some(Header::CpuFan(name))) => name.into(),
+                (false, Kind::Fan, _) => format!("Fan {n}"),
             });
             let key = match &device {
                 Some(d) => format!("{chip}.{d}.fan{n}"),
@@ -158,6 +209,7 @@ pub fn find(root: &Root) -> Vec<Sensor> {
                     label: label.into(),
                     gpu,
                     kind,
+                    cpu,
                     input: f.path(),
                     max_file: path.join(format!("fan{n}_max")),
                     coolant: (kind == Kind::Pump).then(|| coolant.clone()).flatten(),
@@ -183,6 +235,7 @@ pub fn read(sensors: &[Sensor]) -> Vec<Fan> {
                 label: s.label.clone(),
                 gpu: s.gpu,
                 kind: s.kind,
+                cpu: s.cpu,
                 rpm,
                 max,
                 coolant_c,
@@ -289,17 +342,50 @@ mod tests {
     }
 
     #[test]
-    fn the_board_table_names_a_header_only_when_its_number_is_known() {
-        let asrock = Board { vendor: "ASRock".into(), name: "B850M Pro RS".into() };
-        let table = [("ASRock", "B850M Pro RS", "nct6799", Some(2)), ("ASUS", "X", "nct6798", Some(5))];
-        assert!(board_pump(&table, &asrock, "nct6799", 2));
-        assert!(!board_pump(&table, &asrock, "nct6799", 3), "another header");
-        assert!(!board_pump(&table, &asrock, "it8689", 2), "another chip");
-        assert!(!board_pump(&table, &Board { vendor: "ASRock".into(), name: "B650M".into() }, "nct6799", 2), "another board");
-        assert!(board_pump(BOARD_PUMPS, &asrock, "nct6799", 1), "the shipped table: fan1 on the owner's board");
-        assert!((2..=7).all(|n| !board_pump(BOARD_PUMPS, &asrock, "nct6799", n)));
-        assert_eq!(detect(None, &asrock, "nct6799", 2), Kind::Fan);
-        assert_eq!(detect(Some("Pump speed"), &Board::default(), "kraken3", 1), Kind::Pump);
+    fn the_board_table_knows_only_its_own_headers() {
+        let wifi = Board { vendor: "ASRock".into(), name: "B850M Pro RS WiFi".into() };
+        let plain = Board { vendor: "ASRock".into(), name: "B850M Pro RS".into() };
+        for b in [&wifi, &plain] {
+            assert_eq!(board_header(BOARD_HEADERS, b, "nct6799", 1), Some(Header::Pump));
+            assert_eq!(board_header(BOARD_HEADERS, b, "nct6799", 2), Some(Header::CpuFan("Radiator")));
+            assert!([3, 4, 5, 7].iter().all(|n| board_header(BOARD_HEADERS, b, "nct6799", *n).is_none()));
+        }
+        assert_eq!(board_header(BOARD_HEADERS, &wifi, "it8689", 1), None, "another chip");
+        assert_eq!(board_header(BOARD_HEADERS, &Board { vendor: "ASRock".into(), name: "B650M".into() }, "nct6799", 1), None);
+        assert_eq!(board_header(BOARD_HEADERS, &Board::default(), "nct6799", 1), None, "no DMI");
+        assert_eq!(detect(None, Some(Header::Pump)), Kind::Pump);
+        assert_eq!(detect(None, Some(Header::CpuFan("Radiator"))), Kind::Fan);
+        assert_eq!(detect(Some("Pump speed"), None), Kind::Pump);
+        assert_eq!(detect(Some("CPU_FAN1"), None), Kind::Fan);
+        assert!(label_is_cpu("CPU_FAN1") && label_is_cpu("CPU Fan") && !label_is_cpu("CPU_FAN2/WP") && !label_is_cpu("SYSFAN1"));
+    }
+
+    fn fan(key: &str, kind: Kind, cpu: Option<CpuSource>) -> Fan {
+        Fan { key: key.into(), hwmon: "hwmon8".into(), label: key.into(), gpu: false, kind, cpu, rpm: 1000, max: None, coolant_c: None, empty: false }
+    }
+
+    #[test]
+    fn cpu_fan_role_precedence() {
+        let detected = |f: &Fan| f.kind;
+        let fans = vec![
+            fan("pump", Kind::Pump, None),
+            fan("labelled", Kind::Fan, Some(CpuSource::Label)),
+            fan("table", Kind::Fan, Some(CpuSource::Table)),
+            fan("chassis", Kind::Fan, None),
+        ];
+        let key = |f: Option<&Fan>| f.map(|f| f.key.to_string());
+        assert_eq!(key(cpu_fan(&fans, Some("chassis"), detected)).as_deref(), Some("chassis"), "the user's pick first");
+        assert_eq!(key(cpu_fan(&fans, None, detected)).as_deref(), Some("table"), "then the board table");
+        assert_eq!(key(cpu_fan(&fans, Some("gone"), detected)).as_deref(), Some("table"), "a pick that no longer reports");
+        assert_eq!(key(cpu_fan(&fans[..2], None, detected)).as_deref(), Some("labelled"), "then a CPU label");
+        assert_eq!(cpu_fan(&[fans[0].clone(), fans[3].clone()], None, detected), None, "then none: no guess");
+        assert_eq!(cpu_fan(&fans, Some("pump"), detected).map(|f| &*f.key), Some("table"), "never the pump, even picked");
+        // a table fan the user shows as a pump loses the role
+        let as_pump = |f: &Fan| if &*f.key == "table" { Kind::Pump } else { f.kind };
+        assert_eq!(key(cpu_fan(&fans, None, as_pump)).as_deref(), Some("labelled"));
+        let mut gpu = fan("gpu", Kind::Fan, None);
+        gpu.gpu = true;
+        assert_eq!(cpu_fan(&[gpu], Some("gpu"), detected), None, "never a graphics card");
     }
 
     #[test]
@@ -377,7 +463,7 @@ mod tests {
             rows,
             [
                 ("Pump", Kind::Pump, 5895, false),
-                ("Fan 2", Kind::Fan, 1700, false),
+                ("Radiator", Kind::Fan, 1700, false),
                 ("Fan 3", Kind::Fan, 0, true),
                 ("Fan 4", Kind::Fan, 897, false),
                 ("Fan 5", Kind::Fan, 0, true),
@@ -386,6 +472,7 @@ mod tests {
             ]
         );
         assert_eq!(fans[0].coolant_c, None, "no coolant sensor on this board");
+        assert_eq!(cpu_fan(&fans, None, |f| f.kind).map(|f| f.rpm), Some(1700), "the radiator's fans hold the CPU-fan role");
     }
 
     #[test]
