@@ -66,7 +66,7 @@ pub struct Snapshot {
     pub ram_label: Arc<str>,
     pub zram: Option<Zram>,
     pub gpu: Option<GpuSnap>,
-    /// Fans and pumps that report (board chip first, graphics cards last).
+    /// Fans and pumps that report (board chip first, graphics cards last), empty headers marked.
     pub fans: Vec<Fan>,
     pub net: NetSnap,
     pub disk: DiskSnap,
@@ -91,7 +91,7 @@ pub struct Sampler {
     temp: Option<PathBuf>,
     cards: Vec<Card>,
     fan_sensors: Vec<fans::Sensor>,
-    /// Board fans seen turning (`fans::shown`).
+    /// Board fans seen turning (`fans::mark_empty`).
     fans_seen: std::collections::HashSet<Arc<str>>,
     ram_label: Option<Arc<str>>,
     ram_kind: Option<&'static str>,
@@ -229,7 +229,7 @@ impl Sampler {
         if self.seq % 10 == 1 {
             self.fan_sensors = fans::find(&self.root);
         }
-        let fans = fans::shown(fans::read(&self.fan_sensors), &mut self.fans_seen);
+        let fans = fans::mark_empty(fans::read(&self.fan_sensors), &mut self.fans_seen);
 
         let uptime_s = cpu::parse_uptime(&text::read(&self.root.proc("uptime")).unwrap_or_default());
         let net = self.sample_net(elapsed, uptime_s);

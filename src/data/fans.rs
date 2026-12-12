@@ -45,10 +45,12 @@ pub fn label_is_pump(label: &str) -> bool {
 }
 
 /// Boards whose pump header is known: (board vendor, board name, chip, fan number). nct6775's fans carry no labels,
-/// so the header can only come from the board's manual and its `sensors` output.
-/// TODO(owner's `sensors` output): ASRock B850M Pro RS, the fan number of CPU_FAN2/WP (the AIO pump header). Until it
-/// is known the entry matches nothing, and the pump shows as a fan unless the user picks "Show as pump".
-pub const BOARD_PUMPS: &[(&str, &str, &str, Option<u32>)] = &[("ASRock", "B850M Pro RS", "nct6799", None)];
+/// so the header comes from the board and its `sensors` output: on the owner's ASRock B850M Pro RS WiFi (nct6799)
+/// fan1 turns at 5,555-5,844 RPM at 92 % duty, which no fan does: the AIO pump on CPU_FAN2/WP (2026-12-12).
+pub const BOARD_PUMPS: &[(&str, &str, &str, Option<u32>)] = &[
+    ("ASRock", "B850M Pro RS WiFi", "nct6799", Some(1)),
+    ("ASRock", "B850M Pro RS", "nct6799", Some(1)),
+];
 
 /// The board's pump header from `table`, if this board, chip and fan are in it.
 pub fn board_pump(table: &[(&str, &str, &str, Option<u32>)], board: &Board, chip: &str, fan: u32) -> bool {
@@ -106,6 +108,8 @@ pub struct Fan {
     pub max: Option<u32>,
     /// °C, for a pump whose chip reports its coolant.
     pub coolant_c: Option<f32>,
+    /// A board header that has read 0 RPM since Monitor started: nothing plugged in (`mark_empty`).
+    pub empty: bool,
 }
 
 /// Chips of graphics cards: their fan is the card's, and 0 RPM there means "stopped at low load".
@@ -173,22 +177,33 @@ pub fn read(sensors: &[Sensor]) -> Vec<Fan> {
             let rpm = text::read_num::<u32>(&s.input)?;
             let max = text::read_num::<u32>(&s.max_file).filter(|m| *m > 0);
             let coolant_c = s.coolant.as_deref().and_then(text::read_num::<i64>).map(|m| m as f32 / 1000.0);
-            Some(Fan { key: s.key.clone(), hwmon: s.hwmon.clone(), label: s.label.clone(), gpu: s.gpu, kind: s.kind, rpm, max, coolant_c })
+            Some(Fan {
+                key: s.key.clone(),
+                hwmon: s.hwmon.clone(),
+                label: s.label.clone(),
+                gpu: s.gpu,
+                kind: s.kind,
+                rpm,
+                max,
+                coolant_c,
+                empty: false,
+            })
         })
         .collect()
 }
 
-/// The fans worth showing. A board chip lists every header it has, and one with nothing plugged in reads 0 RPM
-/// forever: a board fan is shown once it has been seen turning (`seen` remembers them; afterwards 0 means stopped).
-/// A graphics card's fan is always shown (cards stop their fans at low load), and so is a detected pump (a pump that
-/// reads 0 from the start is the fault worth seeing). A pump chosen by the user is a board fan here until it turns.
-pub fn shown(fans: Vec<Fan>, seen: &mut std::collections::HashSet<Arc<str>>) -> Vec<Fan> {
-    for f in &fans {
+/// Marks empty headers. A board chip lists every header it has, and one with nothing plugged in reads 0 RPM forever:
+/// a board fan that has not been seen turning since start is `empty` (`seen` remembers the others; afterwards 0
+/// means stopped). The UI hides empty headers unless asked. A graphics card's fan is never empty (cards stop their
+/// fans at low load: "Stopped"), nor is a detected pump (one that reads 0 from the start is a fault worth seeing).
+pub fn mark_empty(mut fans: Vec<Fan>, seen: &mut std::collections::HashSet<Arc<str>>) -> Vec<Fan> {
+    for f in &mut fans {
         if f.rpm > 0 && !seen.contains(&f.key) {
             seen.insert(f.key.clone());
         }
+        f.empty = !f.gpu && f.kind == Kind::Fan && !seen.contains(&f.key);
     }
-    fans.into_iter().filter(|f| f.gpu || f.kind == Kind::Pump || seen.contains(&f.key)).collect()
+    fans
 }
 
 #[cfg(test)]
@@ -253,12 +268,12 @@ mod tests {
         let t = tree();
         let s = find(&t.root());
         let mut seen = HashSet::new();
-        let names = |f: &[Fan]| f.iter().map(|f| f.label.to_string()).collect::<Vec<_>>();
-        let first = shown(read(&s), &mut seen);
+        let names = |f: &[Fan]| f.iter().filter(|f| !f.empty).map(|f| f.label.to_string()).collect::<Vec<_>>();
+        let first = mark_empty(read(&s), &mut seen);
         assert_eq!(names(&first), ["Fan 1", "CPU_FAN1", "Fan 10", "GPU"], "empty headers hidden, the stopped card fan shown");
         // fan 1 stops; fan 3 starts
         t.file("sys/class/hwmon/hwmon9/fan1_input", "0\n").file("sys/class/hwmon/hwmon9/fan3_input", "700\n");
-        let second = shown(read(&s), &mut seen);
+        let second = mark_empty(read(&s), &mut seen);
         assert_eq!(names(&second), ["Fan 1", "CPU_FAN1", "Fan 3", "Fan 10", "GPU"], "a fan seen turning stays when it stops");
         assert_eq!(second[0].rpm, 0);
     }
@@ -281,8 +296,8 @@ mod tests {
         assert!(!board_pump(&table, &asrock, "nct6799", 3), "another header");
         assert!(!board_pump(&table, &asrock, "it8689", 2), "another chip");
         assert!(!board_pump(&table, &Board { vendor: "ASRock".into(), name: "B650M".into() }, "nct6799", 2), "another board");
-        // the shipped entry has no number yet (TODO: the owner's `sensors`): it matches no header
-        assert!((1..=7).all(|n| !board_pump(BOARD_PUMPS, &asrock, "nct6799", n)));
+        assert!(board_pump(BOARD_PUMPS, &asrock, "nct6799", 1), "the shipped table: fan1 on the owner's board");
+        assert!((2..=7).all(|n| !board_pump(BOARD_PUMPS, &asrock, "nct6799", n)));
         assert_eq!(detect(None, &asrock, "nct6799", 2), Kind::Fan);
         assert_eq!(detect(Some("Pump speed"), &Board::default(), "kraken3", 1), Kind::Pump);
     }
@@ -320,8 +335,8 @@ mod tests {
         let fans = read(&s);
         assert_eq!(fans[0].coolant_c, Some(31.5));
         assert_eq!(fans[1].coolant_c, None, "the coolant goes with the pump");
-        let shown = shown(fans, &mut HashSet::new());
-        assert_eq!(shown.len(), 1, "the stopped AIO fan was never seen turning; the pump shows");
+        let marked = mark_empty(fans, &mut HashSet::new());
+        assert_eq!(marked.iter().map(|f| f.empty).collect::<Vec<_>>(), [false, true], "the AIO fan never turned; the pump shows");
     }
 
     #[test]
@@ -335,7 +350,42 @@ mod tests {
 ");
         let s = find(&t.root());
         assert_eq!((s[0].kind, &*s[0].label), (Kind::Pump, "AIO_PUMP"));
-        assert_eq!(shown(read(&s), &mut HashSet::new()).len(), 1, "a pump reading 0 from the start is shown (a fault)");
+        assert!(!mark_empty(read(&s), &mut HashSet::new())[0].empty, "a pump reading 0 from the start is shown (a fault)");
+    }
+
+    /// The owner's PC on 2026-12-12 (board-fans.sh loaded nct6775): nct6799 at hwmon8, no fan6, plus amdgpu.
+    #[test]
+    fn the_owners_board() {
+        let t = Tree::new("owner");
+        t.file("sys/class/dmi/id/board_vendor", "ASRock\n")
+            .file("sys/class/dmi/id/board_name", "B850M Pro RS WiFi\n")
+            .file("sys/class/hwmon/hwmon1/name", "amdgpu\n")
+            .file("sys/class/hwmon/hwmon1/fan1_input", "0\n")
+            .file("sys/class/hwmon/hwmon1/fan1_max", "3600\n")
+            .file("sys/class/hwmon/hwmon8/name", "nct6799\n")
+            .file("sys/class/hwmon/hwmon8/fan1_input", "5895\n")
+            .file("sys/class/hwmon/hwmon8/fan2_input", "1700\n")
+            .file("sys/class/hwmon/hwmon8/fan3_input", "0\n")
+            .file("sys/class/hwmon/hwmon8/fan4_input", "897\n")
+            .file("sys/class/hwmon/hwmon8/fan5_input", "0\n")
+            .file("sys/class/hwmon/hwmon8/fan7_input", "432\n")
+            .file("sys/class/hwmon/hwmon8/temp2_label", "CPUTIN\n")
+            .file("sys/class/hwmon/hwmon8/temp3_label", "AUXTIN0\n");
+        let fans = mark_empty(read(&find(&t.root())), &mut HashSet::new());
+        let rows: Vec<(&str, Kind, u32, bool)> = fans.iter().map(|f| (&*f.label, f.kind, f.rpm, f.empty)).collect();
+        assert_eq!(
+            rows,
+            [
+                ("Pump", Kind::Pump, 5895, false),
+                ("Fan 2", Kind::Fan, 1700, false),
+                ("Fan 3", Kind::Fan, 0, true),
+                ("Fan 4", Kind::Fan, 897, false),
+                ("Fan 5", Kind::Fan, 0, true),
+                ("Fan 7", Kind::Fan, 432, false),
+                ("GPU", Kind::Fan, 0, false),
+            ]
+        );
+        assert_eq!(fans[0].coolant_c, None, "no coolant sensor on this board");
     }
 
     #[test]
