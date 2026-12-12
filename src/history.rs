@@ -72,6 +72,9 @@ pub struct History {
     pub gpu: Series,
     pub rx: Series,
     pub tx: Series,
+    /// Disk read and write, bytes per second, all physical disks.
+    pub disk_read: Series,
+    pub disk_write: Series,
 }
 
 impl History {
@@ -86,6 +89,8 @@ impl History {
         self.gpu.push(s.gpu.as_ref().and_then(|g| g.reading.busy).unwrap_or(0.0));
         self.rx.push(s.net.rx_bps as f32);
         self.tx.push(s.net.tx_bps as f32);
+        self.disk_read.push(s.disk.read_bps as f32);
+        self.disk_write.push(s.disk.write_bps as f32);
     }
 }
 

@@ -7,6 +7,7 @@ pub mod apps;
 pub mod cpu;
 pub mod desktop;
 pub mod details;
+pub mod disk;
 pub mod gpu;
 pub mod kill;
 pub mod mem;

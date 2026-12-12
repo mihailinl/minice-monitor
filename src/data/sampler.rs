@@ -46,6 +46,14 @@ pub struct NetSnap {
     pub today: Counters,
 }
 
+/// Disk throughput: all physical disks, and each one.
+#[derive(Debug, Clone, Default)]
+pub struct DiskSnap {
+    pub read_bps: f64,
+    pub write_bps: f64,
+    pub disks: Vec<super::disk::DiskRate>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Snapshot {
     pub seq: u64,
@@ -56,6 +64,7 @@ pub struct Snapshot {
     pub zram: Option<Zram>,
     pub gpu: Option<GpuSnap>,
     pub net: NetSnap,
+    pub disk: DiskSnap,
     /// Process and thread counts, when processes were sampled this tick.
     pub counts: Option<Counts>,
     pub load: [f32; 3],
@@ -79,6 +88,7 @@ pub struct Sampler {
     ram_label: Option<Arc<str>>,
     ram_kind: Option<&'static str>,
     prev_net: Option<Counters>,
+    prev_disk: Option<Vec<super::disk::DiskCounters>>,
     today: Option<Today>,
     today_file: Option<PathBuf>,
     table: Table,
@@ -144,6 +154,7 @@ impl Sampler {
             cards,
             ram_label: None,
             prev_net: None,
+            prev_disk: None,
             today: None,
             today_file,
             index,
@@ -200,6 +211,7 @@ impl Sampler {
 
         let uptime_s = cpu::parse_uptime(&text::read(&self.root.proc("uptime")).unwrap_or_default());
         let net = self.sample_net(elapsed, uptime_s);
+        let disk = self.sample_disk(elapsed);
 
         let every = |n: u64| self.seq % n == 1 || self.last_table.is_none();
         let detail = match demand {
@@ -243,6 +255,7 @@ impl Sampler {
             zram: mem::read_zram(&self.root),
             gpu,
             net,
+            disk,
             counts,
             load: cpu::parse_loadavg(&text::read(&self.root.proc("loadavg")).unwrap_or_default()),
             uptime_s,
@@ -276,6 +289,16 @@ impl Sampler {
         }
         let today = self.today.as_ref().map(|t| t.totals(now)).unwrap_or_default();
         NetSnap { kind, rx_bps, tx_bps, today }
+    }
+
+    fn sample_disk(&mut self, elapsed: f64) -> DiskSnap {
+        let now = super::disk::read(&self.root);
+        let disks = match &self.prev_disk {
+            Some(prev) => super::disk::rates(prev, &now, elapsed),
+            None => super::disk::rates(&now, &now, elapsed),
+        };
+        self.prev_disk = Some(now);
+        DiskSnap { read_bps: disks.iter().map(|d| d.read_bps).sum(), write_bps: disks.iter().map(|d| d.write_bps).sum(), disks }
     }
 
     fn self_cpu(&mut self, elapsed: f64) -> f32 {

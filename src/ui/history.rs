@@ -1,4 +1,4 @@
-//! History: CPU, Memory and Network over the chosen range, ending at "now".
+//! History: CPU, Memory, Network and Disk over the chosen range, ending at "now".
 
 use super::chart::{Chart, Fill, Line};
 use super::parts::{self, LABEL};
@@ -38,7 +38,7 @@ pub fn view(m: &Monitor) -> Element<'_, Msg> {
     } else {
         cpu_specs.push(Spec { series: &m.hist.cpu, label: "Total".into(), now: format::pct(s.cpu.total), dashed: false });
     }
-    let cpu = card(m, t, "CPU", cpu_specs, 1.0, ["100%".into(), "50%".into()]);
+    let cpu = card(m, t, "CPU", String::new(), cpu_specs, 1.0, ["100%".into(), "50%".into()]);
 
     let total = s.mem.total as f32;
     let gb = |b: f32| format!("{:.0} GB", b / (1u64 << 30) as f32);
@@ -46,6 +46,7 @@ pub fn view(m: &Monitor) -> Element<'_, Msg> {
         m,
         t,
         "Memory",
+        String::new(),
         vec![Spec { series: &m.hist.mem, label: "Used".into(), now: format::mem(s.mem.apps), dashed: false }],
         total,
         [gb(total), gb(total / 2.0)],
@@ -59,6 +60,7 @@ pub fn view(m: &Monitor) -> Element<'_, Msg> {
         m,
         t,
         "Network",
+        String::new(),
         vec![
             Spec { series: &m.hist.rx, label: "Download".into(), now: format::rate_mb(s.net.rx_bps), dashed: false },
             Spec { series: &m.hist.tx, label: "Upload".into(), now: format::rate_mb(s.net.tx_bps), dashed: true },
@@ -66,7 +68,32 @@ pub fn view(m: &Monitor) -> Element<'_, Msg> {
         max as f32,
         [axis_rate(max), axis_rate(max / 2.0)],
     );
-    column![cpu, mem, net].spacing(10).into()
+    let peak = m.hist.disk_read.max_last(span).max(m.hist.disk_write.max_last(span)).max(64.0 * 1024.0);
+    let max = format::nice_rate_ceil(peak as f64);
+    let disk = card(
+        m,
+        t,
+        "Disk",
+        per_disk(&s.disk.disks),
+        vec![
+            Spec { series: &m.hist.disk_read, label: "Read".into(), now: format::rate_mb(s.disk.read_bps), dashed: false },
+            Spec { series: &m.hist.disk_write, label: "Write".into(), now: format::rate_mb(s.disk.write_bps), dashed: true },
+        ],
+        max as f32,
+        [axis_rate(max), axis_rate(max / 2.0)],
+    );
+    column![cpu, mem, net, disk].spacing(10).into()
+}
+
+/// Each disk's current read + write, busiest first: "nvme0n1 12 MB/s · sda 0".
+/// One disk needs no breakdown.
+pub fn per_disk(disks: &[crate::data::disk::DiskRate]) -> String {
+    if disks.len() < 2 {
+        return String::new();
+    }
+    let mut v: Vec<(&str, f64)> = disks.iter().map(|d| (d.name.as_str(), d.read_bps + d.write_bps)).collect();
+    v.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then(a.0.cmp(b.0)));
+    v.iter().map(|(n, r)| format!("{n} {}", format::rate(*r))).collect::<Vec<_>>().join(" · ")
 }
 
 /// Axis labels for rates: "10 MB/s", "5 MB/s", "500 KB/s".
@@ -79,10 +106,25 @@ fn trim(v: f64) -> String {
     if (v - v.round()).abs() < 0.05 { format!("{:.0}", v.round()) } else { format!("{v:.1}") }
 }
 
-fn card<'a>(m: &'a Monitor, t: &Tokens, title: &'static str, specs: Vec<Spec<'a>>, max: f32, ylabels: [String; 2]) -> Element<'a, Msg> {
+/// A chart card: title (and a muted `note` beside it), legend with the
+/// current values, the chart with its axis.
+fn card<'a>(
+    m: &'a Monitor,
+    t: &Tokens,
+    title: &'static str,
+    note: String,
+    specs: Vec<Spec<'a>>,
+    max: f32,
+    ylabels: [String; 2],
+) -> Element<'a, Msg> {
     let (points, step) = m.range.shape();
-    let mut head =
-        row![text(title).size(LABEL).font(fonts::MEDIUM).color(t.ink).width(Length::Fill)].spacing(18).align_y(Alignment::Center);
+    let title =
+        row![text(title).size(LABEL).font(fonts::MEDIUM).color(t.ink), text(note).size(11).color(t.muted).wrapping(text::Wrapping::None)]
+            .spacing(12)
+            .align_y(Alignment::Center)
+            .width(Length::Fill)
+            .clip(true);
+    let mut head = row![title].spacing(18).align_y(Alignment::Center);
     let mut lines = Vec::new();
     for (i, s) in specs.iter().enumerate() {
         let color = if s.dashed { t.muted } else { t.accent };
@@ -135,6 +177,14 @@ fn card<'a>(m: &'a Monitor, t: &Tokens, title: &'static str, specs: Vec<Spec<'a>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn per_disk_note() {
+        use crate::data::disk::DiskRate;
+        let d = |n: &str, r: f64| DiskRate { name: n.into(), read_bps: r, write_bps: 0.0 };
+        assert_eq!(per_disk(&[d("nvme0n1", 1e6)]), "", "one disk: the chart says it all");
+        assert_eq!(per_disk(&[d("sda", 0.0), d("nvme0n1", 435.0 * 1024.0)]), "nvme0n1 435 KB/s · sda 0", "busiest first");
+    }
 
     #[test]
     fn axis_labels() {
