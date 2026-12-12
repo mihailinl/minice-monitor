@@ -654,7 +654,7 @@ impl Monitor {
     pub fn subscription(&self) -> Subscription<Msg> {
         let mut subs = vec![
             minice_glass::system::subscription().map(|s| Msg::System(Box::new(s))),
-            iced::event::listen().map(Msg::Event),
+            iced::event::listen_with(events),
             samples().map(Msg::Sample),
             show_requests().map(Msg::Show),
         ];
@@ -666,6 +666,19 @@ impl Monitor {
         }
         Subscription::batch(subs)
     }
+}
+
+/// Window events the widgets left alone, plus Escape and pointer moves even
+/// when a widget took them: Escape in the search field still closes a menu
+/// or dialog, and a menu opens where the pointer is.
+fn events(e: Event, status: iced::event::Status, _: window::Id) -> Option<Msg> {
+    use iced::keyboard::{self, Key, key::Named};
+    let always = matches!(
+        &e,
+        Event::Keyboard(keyboard::Event::KeyPressed { key: Key::Named(Named::Escape), .. })
+            | Event::Mouse(iced::mouse::Event::CursorMoved { .. })
+    );
+    (always || status == iced::event::Status::Ignored).then_some(Msg::Event(e))
 }
 
 /// The process `t` and everything below it in the app's tree.
@@ -780,6 +793,27 @@ pub fn run(tab: Tab) -> iced::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn escape_reaches_the_window_even_from_the_search_field() {
+        use iced::event::Status;
+        use iced::keyboard::{self, Key, Location, Modifiers, key};
+        let press = |k: Key| {
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: k.clone(),
+                modified_key: k,
+                physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+                location: Location::Standard,
+                modifiers: Modifiers::empty(),
+                text: None,
+                repeat: false,
+            })
+        };
+        let id = window::Id::unique();
+        assert!(events(press(Key::Named(key::Named::Escape)), Status::Captured, id).is_some());
+        assert!(events(press(Key::Named(key::Named::Delete)), Status::Captured, id).is_none(), "Delete edits the search text");
+        assert!(events(press(Key::Named(key::Named::Delete)), Status::Ignored, id).is_some());
+    }
 
     #[test]
     fn veil_follows_the_window_corners() {
