@@ -3,6 +3,7 @@
 use super::apps::{self, App};
 use super::cpu::{self, Group};
 use super::desktop::Index;
+use super::fans::{self, Fan};
 use super::gpu::{self, Card, Reading};
 use super::mem::{self, Memory, Zram};
 use super::net::{self, Counters, Kind, Today};
@@ -36,6 +37,8 @@ impl CpuSnap {
 pub struct GpuSnap {
     pub name: Arc<str>,
     pub reading: Reading,
+    /// Its hwmon directory's name: the card's fan in `Snapshot::fans` has the same `hwmon`.
+    pub hwmon: Option<Arc<str>>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -63,6 +66,8 @@ pub struct Snapshot {
     pub ram_label: Arc<str>,
     pub zram: Option<Zram>,
     pub gpu: Option<GpuSnap>,
+    /// Fans and pumps that report (board chip first, graphics cards last).
+    pub fans: Vec<Fan>,
     pub net: NetSnap,
     pub disk: DiskSnap,
     /// Process and thread counts, when processes were sampled this tick.
@@ -85,6 +90,9 @@ pub struct Sampler {
     cpus: Vec<usize>,
     temp: Option<PathBuf>,
     cards: Vec<Card>,
+    fan_sensors: Vec<fans::Sensor>,
+    /// Board fans seen turning (`fans::shown`).
+    fans_seen: std::collections::HashSet<Arc<str>>,
     ram_label: Option<Arc<str>>,
     ram_kind: Option<&'static str>,
     prev_net: Option<Counters>,
@@ -157,6 +165,8 @@ impl Sampler {
             groups,
             cpus,
             cards,
+            fan_sensors: Vec::new(),
+            fans_seen: Default::default(),
             ram_label: None,
             prev_net: None,
             prev_disk: None,
@@ -213,7 +223,13 @@ impl Sampler {
             .map(|c| (c, gpu::read(c)))
             .filter(|(_, r)| r.is_useful())
             .max_by_key(|(_, r)| r.vram_total.unwrap_or(0))
-            .map(|(c, r)| GpuSnap { name: c.name.as_str().into(), reading: r });
+            .map(|(c, r)| GpuSnap { name: c.name.as_str().into(), reading: r, hwmon: c.hwmon_name() });
+
+        // hwmon chips can come later (a sensor driver loaded while Monitor runs): look again every 10 s
+        if self.seq % 10 == 1 {
+            self.fan_sensors = fans::find(&self.root);
+        }
+        let fans = fans::shown(fans::read(&self.fan_sensors), &mut self.fans_seen);
 
         let uptime_s = cpu::parse_uptime(&text::read(&self.root.proc("uptime")).unwrap_or_default());
         let net = self.sample_net(elapsed, uptime_s);
@@ -261,6 +277,7 @@ impl Sampler {
             ram_label,
             zram: mem::read_zram(&self.root),
             gpu,
+            fans,
             net,
             disk,
             counts,

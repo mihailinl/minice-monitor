@@ -14,6 +14,13 @@ pub struct Card {
     hwmon: Option<PathBuf>,
 }
 
+impl Card {
+    /// The name of its hwmon directory (`hwmon1`): its fan in `fans` has the same.
+    pub fn hwmon_name(&self) -> Option<std::sync::Arc<str>> {
+        self.hwmon.as_ref()?.file_name().map(|n| n.to_string_lossy().into())
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Reading {
     pub busy: Option<f32>,
