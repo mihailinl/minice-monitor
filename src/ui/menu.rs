@@ -46,6 +46,8 @@ pub enum Act {
     Resume,
     Open(Sub),
     Priority(i32),
+    /// The app's Memory & swap dialog.
+    MemorySwap,
     CopyName,
     CopyPid,
     CopyCommand,
@@ -208,6 +210,7 @@ impl RowMenu {
             Item::Sep,
             pause.enabled(mine && self.keep_running.is_none()),
             act(glyphs::PRIORITY, "Priority", Act::Open(Sub::Priority)).enabled(mine),
+            act(glyphs::MEMORY, "Memory & swap…", Act::MemorySwap),
             act(glyph::COPY, "Copy", Act::Open(Sub::Copy)),
             Item::Sep,
             act(glyphs::END, "End task", Act::EndTask).hint("Del").danger().enabled(mine),
@@ -466,7 +469,7 @@ mod tests {
     #[test]
     fn geometry() {
         let items = menu().items();
-        assert_eq!(height(&items, ITEM_H), 12.0 + 7.0 * ITEM_H + 2.0 * SEP_H + 8.0);
+        assert_eq!(height(&items, ITEM_H), 12.0 + 8.0 * ITEM_H + 2.0 * SEP_H + 9.0);
         assert_eq!(item_top(&items, 0, ITEM_H), PAD);
         assert_eq!(item_top(&items, 3, ITEM_H), PAD + 2.0 * (ITEM_H + GAP) + SEP_H + GAP);
         let w = Size::new(1180.0, 740.0);

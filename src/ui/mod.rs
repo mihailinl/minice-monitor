@@ -13,6 +13,7 @@ mod overview;
 mod parts;
 mod processes;
 mod services;
+mod swap;
 
 use crate::data::apps::{App, Key};
 use crate::data::kill::{self, Target};
@@ -168,6 +169,8 @@ pub enum Msg {
     SvcMenu(String),
     /// Stop confirmed in its dialog.
     SvcStop,
+    /// The Memory & swap dialog.
+    Swap(swap::SwapMsg),
 }
 
 pub struct Monitor {
@@ -195,6 +198,7 @@ pub struct Monitor {
     pub(crate) ending: Option<Ending>,
     menu: Option<menu::RowMenu>,
     props: Option<dialog::Props>,
+    swap: Option<swap::SwapDlg>,
     pub(crate) services: Vec<crate::data::services::Service>,
     /// Why the list is empty or the last action failed.
     pub(crate) svc_error: Option<String>,
@@ -252,6 +256,7 @@ impl Monitor {
             ending: None,
             menu: None,
             props: None,
+            swap: None,
             services: Vec::new(),
             svc_error: None,
             svc_search: String::new(),
@@ -428,6 +433,13 @@ impl Monitor {
                 }
             }
             menu::Act::Properties => self.open_props(&m.pick),
+            menu::Act::MemorySwap => {
+                if let Some(app) = self.apps.iter().find(|a| &a.key == m.pick.key()) {
+                    let (dlg, task) = swap::SwapDlg::open(app);
+                    self.swap = Some(dlg);
+                    return task;
+                }
+            }
             menu::Act::Suspend => {
                 kill::signal(&root, &m.targets, libc::SIGSTOP);
             }
@@ -451,6 +463,7 @@ impl Monitor {
     fn overlay_open(&self) -> bool {
         self.ending.is_some()
             || self.props.is_some()
+            || self.swap.is_some()
             || self.menu.is_some()
             || self.svc_menu.is_some()
             || self.svc_stop.is_some()
@@ -505,10 +518,15 @@ impl Monitor {
         let now = Instant::now();
         let reduced = motion::reduced();
         let tab = now.saturating_duration_since(self.tab_at) < TAB_FADE && !reduced;
-        let dialog = [self.ending.as_ref().map(|e| e.opened), self.props.as_ref().map(|p| p.opened), self.svc_stop.as_ref().map(|s| s.1)]
-            .into_iter()
-            .flatten()
-            .any(|at| now.saturating_duration_since(at) < DIALOG_IN)
+        let dialog = [
+            self.ending.as_ref().map(|e| e.opened),
+            self.props.as_ref().map(|p| p.opened),
+            self.svc_stop.as_ref().map(|s| s.1),
+            self.swap.as_ref().map(|s| s.opened),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|at| now.saturating_duration_since(at) < DIALOG_IN)
             && !reduced;
         let menu = [self.menu.as_ref().map(|m| m.opened), self.svc_menu.as_ref().map(|m| m.opened), self.col_menu.map(|m| m.1)]
             .into_iter()
@@ -595,6 +613,7 @@ impl Monitor {
                         Key::Named(Named::Escape) if self.svc_stop.is_some() => self.svc_stop = None,
                         Key::Named(Named::Escape) if self.ending.is_some() => self.ending = None,
                         Key::Named(Named::Escape) if self.props.is_some() => self.props = None,
+                        Key::Named(Named::Escape) if self.swap.is_some() => self.swap = None,
                         Key::Named(Named::Delete) if self.tab == Tab::Processes && calm => {
                             return self.update(Msg::EndTask);
                         }
@@ -695,6 +714,15 @@ impl Monitor {
                 }
             }
             Msg::CloseProps => self.props = None,
+            Msg::Swap(sm) => {
+                if let Some(d) = &mut self.swap {
+                    let (open, task) = d.update(sm);
+                    if !open {
+                        self.swap = None;
+                    }
+                    return task;
+                }
+            }
             Msg::Confirm => {
                 if let Some(e) = &mut self.ending {
                     kill::signal(&Root::system(), &e.targets, libc::SIGTERM);
@@ -793,6 +821,9 @@ impl Monitor {
         if let Some(p) = &self.props {
             layers = layers.push(dialog::properties(t, p, self.now, corner));
         }
+        if let Some(d) = &self.swap {
+            layers = layers.push(swap::view(t, d, self.now, corner));
+        }
         if let Some(e) = &self.ending {
             layers = layers.push(dialog::end_task(t, e, self.now, corner));
         }
@@ -868,22 +899,32 @@ fn service_feed() -> Subscription<Result<Vec<crate::data::services::Service>, St
     })
 }
 
-/// Does `action` to a user service off the UI thread, then lists again.
-fn run_service_action(name: String, action: crate::data::services::Action) -> Task<Msg> {
+/// Runs blocking `work` (D-Bus, systemctl) on a thread of its own and
+/// turns its result into a message.
+pub(crate) fn off_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static, msg: fn(T) -> Msg) -> Task<Msg> {
     Task::future(async move {
         let (tx, rx) = iced::futures::channel::oneshot::channel();
         std::thread::spawn(move || {
-            let r = crate::data::services::Manager::connect().map_err(|e| e.to_string()).map(|m| {
+            let _ = tx.send(work());
+        });
+        rx.await.map(msg).unwrap_or(Msg::Frame)
+    })
+}
+
+/// Does `action` to a user service off the UI thread, then lists again.
+fn run_service_action(name: String, action: crate::data::services::Action) -> Task<Msg> {
+    off_thread(
+        move || {
+            crate::data::services::Manager::connect().map_err(|e| e.to_string()).map(|m| {
                 let err = m.act(&name, action).err().map(|e| format!("Could not {} {name}: {}", verb(action), short_error(&e)));
                 (err, m.list().map_err(|e| e.to_string()))
-            });
-            let _ = tx.send(match r {
-                Ok((err, list)) => Msg::SvcDone(err, list),
-                Err(e) => Msg::SvcDone(Some(e.clone()), Err(e)),
-            });
-        });
-        rx.await.unwrap_or(Msg::Frame)
-    })
+            })
+        },
+        |r| match r {
+            Ok((err, list)) => Msg::SvcDone(err, list),
+            Err(e) => Msg::SvcDone(Some(e.clone()), Err(e)),
+        },
+    )
 }
 
 fn verb(a: crate::data::services::Action) -> &'static str {

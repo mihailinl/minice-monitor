@@ -16,3 +16,5 @@ pub const SEARCH: &str = "M11 4a7 7 0 1 1 0 14a7 7 0 1 1 0-14zM20.5 20.5L16 16";
 pub const PRIORITY: &str = "M6 18.5v-4M12 18.5v-8M18 18.5V5.5";
 /// Restart: a circular arrow.
 pub const RESTART: &str = "M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4";
+/// Memory: a RAM stick with its contacts.
+pub const MEMORY: &str = "M3.5 7.5h17v8h-17zM7 15.5v3M10.5 15.5v3M14 15.5v3M17.5 15.5v3M7.5 10.5v2M12 10.5v2M16.5 10.5v2";

@@ -17,6 +17,7 @@ pub mod procs;
 pub mod reveal;
 pub mod sampler;
 pub mod services;
+pub mod swapctl;
 mod text;
 
 use std::path::PathBuf;

@@ -29,7 +29,7 @@ const SCRIM: Color = Color::from_rgb(4.0 / 255.0, 5.0 / 255.0, 8.0 / 255.0);
 
 /// The card on the scrim. `window_radius` is the window's corner radius
 /// (0 when maximized): the scrim follows it, so the corners dim too.
-fn frame<'a>(
+pub(super) fn frame<'a>(
     t: &Tokens,
     content: impl Into<Element<'a, Msg>>,
     width: f32,
@@ -56,7 +56,7 @@ fn frame<'a>(
     .into()
 }
 
-fn pill<'a>(label: &'a str, fg: Color, bg: Color, hover: Color, msg: Option<Msg>, bold: bool) -> Element<'a, Msg> {
+pub(super) fn pill<'a>(label: &'a str, fg: Color, bg: Color, hover: Color, msg: Option<Msg>, bold: bool) -> Element<'a, Msg> {
     let b = button(container(text(label).size(14).font(if bold { fonts::SEMIBOLD } else { fonts::MEDIUM }).color(fg)).center_y(36))
         .height(36)
         .padding([0, 16])
@@ -79,7 +79,7 @@ fn pill<'a>(label: &'a str, fg: Color, bg: Color, hover: Color, msg: Option<Msg>
     }
 }
 
-fn cancel<'a>(t: &Tokens, label: &'a str, msg: Msg) -> Element<'a, Msg> {
+pub(super) fn cancel<'a>(t: &Tokens, label: &'a str, msg: Msg) -> Element<'a, Msg> {
     pill(label, t.ink, t.field, t.white(0.12), Some(msg), false)
 }
 
