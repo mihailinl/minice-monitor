@@ -227,14 +227,27 @@ const INTERPRETERS: &[&str] = &["python", "python2", "python3", "node", "perl", 
 /// ("python3 monitor.py" -> "monitor.py"), the full executable name when the
 /// kernel's 15-character `comm` cut it ("dbus-run-sessio" -> "dbus-run-session"),
 /// else `comm`.
+/// The script an interpreter runs: the first argument that is not an
+/// option, by file name; the module of `-m mod`; none for `-c code` (the
+/// code is not a name, and may span lines).
+fn script_name(cmdline: &[String]) -> Option<String> {
+    let mut args = cmdline.iter().skip(1);
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "-c" | "-e" | "--eval" => return None,
+            "-m" => return args.next().cloned(),
+            _ if a.starts_with('-') => {}
+            _ => return std::path::Path::new(a).file_name().map(|n| n.to_string_lossy().into_owned()),
+        }
+    }
+    None
+}
+
 pub fn program_name(p: &Process) -> String {
     let base = p.comm.split(['.']).next().unwrap_or(&p.comm);
     let interp = INTERPRETERS.contains(&p.comm.as_str()) || (base.starts_with("python") && base[6..].bytes().all(|b| b.is_ascii_digit()));
-    if interp
-        && let Some(script) = p.fixed.cmdline.iter().skip(1).find(|a| !a.starts_with('-'))
-        && let Some(name) = std::path::Path::new(script).file_name()
-    {
-        return name.to_string_lossy().into_owned();
+    if interp && let Some(name) = script_name(&p.fixed.cmdline) {
+        return name;
     }
     if p.comm.len() >= 15 {
         // The exe link of another user's process is not readable; argv[0] is.
@@ -561,6 +574,10 @@ mod tests {
         let mut py = p(1, 0, "python3", "/x", 0.0);
         Arc::get_mut(&mut py.fixed).unwrap().cmdline = vec!["python3".into(), "-u".into(), "/opt/tools/sync.py".into()];
         assert_eq!(program_name(&py), "sync.py");
+        Arc::get_mut(&mut py.fixed).unwrap().cmdline = vec!["python3".into(), "-c".into(), "x=1\nimport time".into()];
+        assert_eq!(program_name(&py), "python3", "-c code is not a name");
+        Arc::get_mut(&mut py.fixed).unwrap().cmdline = vec!["python3".into(), "-m".into(), "http.server".into()];
+        assert_eq!(program_name(&py), "http.server", "-m names the module");
         let mut d = p(2, 0, "dbus-run-sessio", "/x", 0.0);
         Arc::get_mut(&mut d.fixed).unwrap().exe = Some("dbus-run-session".into());
         assert_eq!(program_name(&d), "dbus-run-session");

@@ -68,8 +68,7 @@
 - [x] Icon: data/icons (handoff tile), hinted 16/24/32/48 in data/icons/src, `sh data/icons/src/render.sh`.
   xdg-toplevel-icon-v1: not cheap — winit 0.30.13 `set_window_icon` is a no-op on Wayland and raw-window-handle
   exposes no xdg_toplevel, so it needs a winit change; until then the dock icon comes from the installed .desktop.
-- Left: app names taken from `python -c` scripts span lines in the table (apps::display uses the cmdline); the dialog
-  and drop-in cut them to one line.
+- Fixed on the way: `python3 -c "code"` was named after its code (several lines); now `python3` (`-m mod` = mod).
 
 ## Notes
 - Kit requests filed in ~/dev/minice-glass/REQUESTS.md (damage cost, image tile, glass-watch wakeups, blur-before-resize).
