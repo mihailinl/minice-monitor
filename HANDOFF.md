@@ -119,6 +119,39 @@
   names wait for him. Overview focused is above the old 3 % goal while fans turn: lower MIN_FRAME_MS's rate or
   STEP_DEG if he finds it too much (ui/fans.rs).
 
+## Round 7 (2026-12-12): smooth motion (owner: "not smooth"; DP-1 is 2560x1440 at 260 Hz, HDMI-A-1 1920x1080 at 190)
+- [x] Every animation follows the display's frame callbacks (glass `frames()`), by elapsed time: charts glided at
+  12.5 frames a second, fans at 25, tab/menu/dialog transitions at a 60 Hz timer (a timer's frames land 4 or 5
+  refreshes apart on a 260 Hz screen). `ui::pace_of`: the screen's frames for transitions, Overview (glide, bars,
+  fans) and History 1 min; History 5 / 30 min by a 60 / 250 ms timer (a step under a quarter of a device pixel);
+  no frames at all when nothing moves (or in the background: `moving()` needs focus).
+- [x] The glide is continuous: one step per `SAMPLE_PERIOD` at an even speed, carried over when a sample lands
+  before it finished (`glide_at`, `next_glide_from`; was 950 ms of glide, a 50 ms stop, then a jump). Fans keep
+  their angle advance by frame time; 600 deg/s stays the top picture speed (`MAX_DEG_S`).
+- [x] Cost cut in glass's iced_wgpu (meshes resolved only where they are, mesh-only layers in one pass): GPU per
+  frame 1.0-1.5 -> 0.31-0.35 ms, CPU per frame 1.56 -> 1.0 ms (Overview, 1475x925 px).
+- `tools/anim-bench.sh SESSION HZ before=BIN now=BIN` in a session whose output runs at 260 Hz
+  (`kscreen-doctor output.Virtual-0.addCustomMode.2560.1440.260000.full`, then `output.Virtual-0.mode.N`; glass README).
+  2026-12-12, load 28-46 (other sessions building), medians of one run each:
+
+  | tab | build | frames/s, cadence | focused CPU | background CPU | GPU ms/s | RSS / PSS MiB | VRAM MiB |
+  |---|---|---|---|---|---|---|---|
+  | Overview | before | 26, 10-11 refreshes apart | 13.6 % (6.3 at load ~10) | 1.6 % | 38 | 96 / 49 | 107 |
+  | Overview | now | 260, every refresh (1299 of 1299) | 40.6 % (26.1 at load ~10) | 0.7 % | 90 | 94 / 47 | 94 |
+  | History 5 min | before | 8.8 | 1.2 % | 0.3 % | 3.1 | 89 / 42 | 100 |
+  | History 5 min | now | 17.4 (quarter-pixel steps) | 2.0 % | 0.4 % | 4.3 | 89 / 42 | 84 |
+  | Processes | before / now | 1 a second (no motion) | 2.5 / 2.9 % | 1.8 / 1.4 % | 1.8 / 0.5 | 105 / 58, 98 / 51 | 123 / 87 |
+
+  Frame callback to commit: 0.8-0.95 ms median, 1.3-2.0 ms p99 (of the 3.85 ms a 260 Hz frame has). The session's
+  KWin spends 10-20 % of a core compositing 260 frames a second. Present mode: Fifo (`AutoVsync`; Mesa paces it with
+  wp_fifo_v1); `ICED_PRESENT_MODE=mailbox` paced worse (62 of 1285 frames two refreshes apart, p99 callback to
+  commit 4.1 ms). A window moved between a 260 and a 190 Hz output follows the new rate at once (Files, measured).
+- Open: Overview focused costs 26-40 % of a core at 260 Hz, over the 10 % the brief named. A 120 Hz cap was not
+  made: from an app, iced/winit can only redraw on every frame callback or by a timer, and a timer's frames on a 260 Hz
+  screen land 2 and 3 refreshes apart (the judder this round removes). Halving to 130 Hz in step with the screen needs
+  presentation feedback (wp_presentation) that winit does not give. What is left of a frame: wgpu command encoding
+  (~25 %), fan blade tessellation (~12 %), text prepare (~10 %), view + layout (~8 %).
+
 ## Notes
 - Kit requests filed in ~/dev/minice-glass/REQUESTS.md (damage cost, image tile, glass-watch wakeups, blur-before-resize).
 - Process tree (owner): indent 28 + 18/level, capped at depth 8, guide lines.

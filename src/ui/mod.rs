@@ -295,10 +295,11 @@ impl Monitor {
         "Monitor".into()
     }
 
-    /// Whether charts glide and bars ease. Only while the window is focused:
-    /// a software-rendered glide repaints the charts 30 times a second, which
-    /// is fine while someone watches it and too much for a window in the
-    /// background (then the charts step once a second). Reduced motion: never.
+    /// Whether charts glide, bars ease and fans turn. Only while the window is
+    /// focused: the glide redraws the window on every frame of the screen (260
+    /// a second on the owner's DP-1), which is fine while someone watches it
+    /// and too much for a window in the background (then the charts step once
+    /// a second). Reduced motion: never.
     pub(crate) fn moving(&self) -> bool {
         self.glass.active && !motion::reduced()
     }
