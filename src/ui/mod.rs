@@ -514,6 +514,7 @@ impl Monitor {
         let p = motion::progress(self.tab_at, TAB_FADE, self.now);
         let shift = (1.0 - p) * 8.0;
         let body = container(body).padding(iced::Padding { top: shift, right: 14.0, bottom: 14.0 - shift.min(14.0), left: 14.0 });
+        let corner = g.frame_look().radius;
         let body: Element<'_, Msg> = if p < 1.0 {
             let veil = Color { a: (1.0 - p) * 0.9, ..t.bg };
             stack![
@@ -521,7 +522,7 @@ impl Monitor {
                 container(iced::widget::Space::new())
                     .width(Length::Fill)
                     .height(Length::Fill)
-                    .style(move |_| container::Style { background: Some(veil.into()), ..Default::default() })
+                    .style(move |_| veil_style(veil, corner))
             ]
             .into()
         } else {
@@ -529,7 +530,7 @@ impl Monitor {
         };
         let content = column![frame::drag_region(header, Msg::Drag, Msg::ToggleMax, Some(Msg::Menu)), body];
         let content: Element<'_, Msg> = match &self.ending {
-            Some(e) => stack![content, processes::dialog(t, e, self.now)].into(),
+            Some(e) => stack![content, processes::dialog(t, e, self.now, corner)].into(),
             None => content.into(),
         };
         frame::glass_frame(content, g.frame_look(), Msg::Resize).into()
@@ -549,6 +550,17 @@ impl Monitor {
             subs.push(minice_glass::frame_tick(250).map(Msg::Poll));
         }
         Subscription::batch(subs)
+    }
+}
+
+/// The tab-change veil over the body. The window clips nothing to its rounded
+/// shape, so the veil rounds its bottom corners like the window (square when
+/// maximized), or they would flash square during the fade.
+fn veil_style(c: Color, window_radius: f32) -> container::Style {
+    container::Style {
+        background: Some(c.into()),
+        border: iced::Border { radius: iced::border::bottom(window_radius), ..Default::default() },
+        ..Default::default()
     }
 }
 
@@ -631,4 +643,17 @@ pub fn run(tab: Tab) -> iced::Result {
             ..Default::default()
         });
     minice_glass::fonts::load(app).run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn veil_follows_the_window_corners() {
+        let r = veil_style(Color::BLACK, 20.0).border.radius;
+        assert_eq!((r.bottom_left, r.bottom_right, r.top_left), (20.0, 20.0, 0.0));
+        let r = veil_style(Color::BLACK, 0.0).border.radius;
+        assert_eq!(r.bottom_left, 0.0, "maximized: square");
+    }
 }

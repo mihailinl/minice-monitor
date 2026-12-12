@@ -387,7 +387,9 @@ fn table_row<'a>(
 }
 
 /// The End task dialog over a dimmed window.
-pub fn dialog<'a>(t: &Tokens, e: &Ending, now: Instant) -> Element<'a, Msg> {
+/// `window_radius`: the window's corner radius (0 when maximized), which the
+/// scrim follows so it dims the corners too.
+pub fn dialog<'a>(t: &Tokens, e: &Ending, now: Instant, window_radius: f32) -> Element<'a, Msg> {
     let p = minice_glass::motion::progress(e.opened, super::DIALOG_IN, now);
     let scrim = Color { a: 0.45 * p, ..Color::from_rgb8(4, 5, 8) };
     let (title, body, action, msg) = match e.phase {
@@ -468,7 +470,7 @@ pub fn dialog<'a>(t: &Tokens, e: &Ending, now: Instant) -> Element<'a, Msg> {
     // Clicks on the scrim do nothing (the dialog decides); the window stays put.
     iced::widget::mouse_area(container(card).center(Length::Fill).style(move |_| container::Style {
         background: Some(scrim.into()),
-        border: Border { radius: 20.0.into(), ..Default::default() },
+        border: Border { radius: window_radius.into(), ..Default::default() },
         ..Default::default()
     }))
     .into()
