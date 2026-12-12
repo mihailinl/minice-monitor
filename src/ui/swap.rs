@@ -43,6 +43,8 @@ pub struct SwapDlg {
     pub name: String,
     pub icon: Option<Arc<Path>>,
     pub unit: Result<AppUnit, &'static str>,
+    /// The cgroup's last part, shown under the name (a scope, a service, a session).
+    pub scope: String,
     /// The app's processes' swap (`VmSwap`) when it opened: for apps
     /// without a scope, whose cgroup cannot say.
     pub procs_swap: u64,
@@ -69,6 +71,7 @@ impl SwapDlg {
         let dlg = SwapDlg {
             name: app.name.clone(),
             icon: app.icon_path.clone(),
+            scope: app.procs.first().map(|p| crate::data::details::scope(&p.fixed.cgroup).to_string()).unwrap_or_default(),
             procs_swap: swapctl::processes_swap(&root, app.procs.iter().map(|p| p.pid)),
             unit,
             report: None,
@@ -235,7 +238,7 @@ pub fn one_line(name: &str) -> String {
 pub fn view<'a>(t: &Tokens, d: &'a SwapDlg, now: Instant, window_radius: f32) -> Element<'a, Msg> {
     let subtitle = match &d.unit {
         Ok(u) => u.unit.clone(),
-        Err(_) => "Memory & swap".into(),
+        Err(_) => d.scope.clone(),
     };
     let head = row![
         parts::app_tile(t, d.icon.as_deref(), glyphs::GEAR, 40.0),
@@ -368,6 +371,7 @@ mod tests {
             name: "Probe".into(),
             icon: None,
             unit: Ok(AppUnit { unit: "app-mmprobe-1.scope".into(), cgroup: "/x/app-mmprobe-1.scope".into() }),
+            scope: "app-mmprobe-1.scope".into(),
             procs_swap: 0,
             chosen: report.as_ref().map(|r| r.state.settings()).unwrap_or_default(),
             report: report.map(Ok),
