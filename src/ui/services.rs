@@ -100,7 +100,11 @@ pub fn view(m: &Monitor) -> Element<'_, Msg> {
     if failed > 0 {
         summary.push_str(&format!(" · {failed} failed"));
     }
-    let mut status = row![text(summary).size(SMALL).color(t.muted).width(Length::Fill)].align_y(Alignment::Center);
+    let mut status = row![text(summary).size(SMALL).color(t.muted)].align_y(Alignment::Center);
+    if m.freeze.held() {
+        status = status.push(parts::paused(t));
+    }
+    status = status.push(iced::widget::Space::new().width(Length::Fill));
     if let Some(e) = &m.svc_error {
         status = status.push(text(e.clone()).size(SMALL).color(t.danger_text).wrapping(text::Wrapping::None));
     } else {

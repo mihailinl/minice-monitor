@@ -264,6 +264,19 @@ pub fn scroll_style(th: &iced::Theme, st: iced::widget::scrollable::Status) -> i
     s
 }
 
+/// The status line's "Paused" pill while Ctrl holds a list still.
+pub fn paused<'a>(t: &Tokens) -> Element<'a, Msg> {
+    let (bg, fg) = (t.accent_at(0.22), t.ink);
+    container(text("Paused").size(11).font(fonts::MEDIUM).color(fg))
+        .padding([2, 8])
+        .style(move |_| container::Style {
+            background: Some(bg.into()),
+            border: Border { radius: 999.0.into(), ..Default::default() },
+            ..Default::default()
+        })
+        .into()
+}
+
 pub fn mono() -> Font {
     fonts::MONO
 }

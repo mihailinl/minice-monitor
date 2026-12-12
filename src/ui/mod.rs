@@ -6,6 +6,7 @@ mod card;
 mod chart;
 mod columns;
 mod dialog;
+mod freeze;
 mod glyphs;
 mod history;
 mod menu;
@@ -173,6 +174,9 @@ pub enum Msg {
     Swap(swap::SwapMsg),
 }
 
+/// One sample's apps and process counts.
+pub(crate) type AppList = (Arc<Vec<App>>, Option<crate::data::procs::Counts>);
+
 pub struct Monitor {
     glass: Glass,
     id: Option<window::Id>,
@@ -214,6 +218,8 @@ pub struct Monitor {
     /// Boot time (epoch seconds) and clock ticks per second, for start and CPU times.
     pub(crate) boot_secs: u64,
     pub(crate) clk: f64,
+    /// Ctrl held: the Processes and Services lists pause.
+    pub(crate) freeze: freeze::Freeze<AppList, Vec<crate::data::services::Service>>,
     /// The pointer in window coordinates (where a menu opens).
     cursor: Point,
     now: Instant,
@@ -265,6 +271,7 @@ impl Monitor {
             svc_stop: None,
             columns: cols,
             col_menu: None,
+            freeze: freeze::Freeze::default(),
             boot_secs: crate::data::details::boot_time(&Root::system()).unwrap_or(0),
             clk,
             cursor: Point::ORIGIN,
@@ -304,6 +311,7 @@ impl Monitor {
 
     fn set_tab(&mut self, tab: Tab) {
         if tab != self.tab {
+            self.unfreeze();
             self.tab = tab;
             self.tab_at = Instant::now();
             self.now = self.tab_at;
@@ -332,12 +340,29 @@ impl Monitor {
                 self.vram.set(u as f32 / t.max(1) as f32, now);
             }
         }
-        if let Some(apps) = &s.apps {
-            self.apps = apps.clone();
-            self.counts = s.counts;
-            self.prune();
+        if let Some(apps) = &s.apps
+            && let Some(list) = self.freeze.apps((apps.clone(), s.counts))
+        {
+            self.set_apps(list);
         }
         self.snap = Some(s);
+    }
+
+    fn set_apps(&mut self, (apps, counts): AppList) {
+        self.apps = apps;
+        self.counts = counts;
+        self.prune();
+    }
+
+    /// Ends a Ctrl pause: the newest lists land in one step.
+    fn unfreeze(&mut self) {
+        let (apps, services) = self.freeze.release();
+        if let Some(a) = apps {
+            self.set_apps(a);
+        }
+        if let Some(list) = services {
+            self.services = list;
+        }
     }
 
     /// Forget selection and tree state for apps and processes that are gone.
@@ -597,10 +622,21 @@ impl Monitor {
                     BACKGROUND.store(false, Ordering::Relaxed);
                 }
                 Event::Window(window::Event::Unfocused) => {
+                    self.unfreeze();
                     self.glass.active = false;
                     BACKGROUND.store(true, Ordering::Relaxed);
                 }
                 Event::Mouse(iced::mouse::Event::CursorMoved { position }) => self.cursor = position,
+                Event::Keyboard(iced::keyboard::Event::ModifiersChanged(m)) => {
+                    let can = self.glass.active && matches!(self.tab, Tab::Processes | Tab::Services);
+                    let (apps, services) = self.freeze.ctrl(m.control(), can);
+                    if let Some(a) = apps {
+                        self.set_apps(a);
+                    }
+                    if let Some(list) = services {
+                        self.services = list;
+                    }
+                }
                 Event::Keyboard(iced::keyboard::Event::KeyPressed { key, modifiers, .. }) => {
                     use iced::keyboard::{Key, key::Named};
                     let calm = !self.overlay_open();
@@ -680,7 +716,9 @@ impl Monitor {
             }
             Msg::Services(r) => match r {
                 Ok(list) => {
-                    self.services = list;
+                    if let Some(list) = self.freeze.services(list) {
+                        self.services = list;
+                    }
                     if self.svc_error.as_deref().is_some_and(|e| e.starts_with("The user service")) {
                         self.svc_error = None;
                     }
@@ -946,14 +984,16 @@ fn short_error(e: &zbus::Error) -> String {
     }
 }
 
-/// Window events the widgets left alone, plus Escape and pointer moves even
-/// when a widget took them: Escape in the search field still closes a menu
-/// or dialog, and a menu opens where the pointer is.
+/// Window events the widgets left alone, plus Escape, modifier changes and
+/// pointer moves even when a widget took them: Escape in the search field
+/// still closes a menu or dialog, Ctrl pauses the lists from the search
+/// field too, and a menu opens where the pointer is.
 fn events(e: Event, status: iced::event::Status, _: window::Id) -> Option<Msg> {
     use iced::keyboard::{self, Key, key::Named};
     let always = matches!(
         &e,
         Event::Keyboard(keyboard::Event::KeyPressed { key: Key::Named(Named::Escape), .. })
+            | Event::Keyboard(keyboard::Event::ModifiersChanged(_))
             | Event::Mouse(iced::mouse::Event::CursorMoved { .. })
     );
     (always || status == iced::event::Status::Ignored).then_some(Msg::Event(e))
@@ -1091,6 +1131,8 @@ mod tests {
         assert!(events(press(Key::Named(key::Named::Escape)), Status::Captured, id).is_some());
         assert!(events(press(Key::Named(key::Named::Delete)), Status::Captured, id).is_none(), "Delete edits the search text");
         assert!(events(press(Key::Named(key::Named::Delete)), Status::Ignored, id).is_some());
+        let ctrl = Event::Keyboard(keyboard::Event::ModifiersChanged(Modifiers::CTRL));
+        assert!(events(ctrl, Status::Captured, id).is_some(), "Ctrl pauses the lists even from the search field");
     }
 
     #[test]

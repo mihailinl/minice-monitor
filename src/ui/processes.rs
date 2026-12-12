@@ -166,8 +166,11 @@ pub fn view(m: &Monitor) -> Element<'_, Msg> {
     let header = header_row(t, m.sort, &cols, &shares);
     let total = m.counts.map(|c| c.processes).unwrap_or(0);
     let s = m.snap.as_deref();
+    let paused: Element<'_, Msg> = if m.freeze.held() { parts::paused(t) } else { Space::new().into() };
     let status = row![
-        text(format!("{shown} shown · {} processes", format::count(total as u64))).size(SMALL).color(t.muted).width(Length::Fill),
+        text(format!("{shown} shown · {} processes", format::count(total as u64))).size(SMALL).color(t.muted),
+        paused,
+        Space::new().width(Length::Fill),
         text(format!("CPU {}", s.map(|s| format::pct(s.cpu.total)).unwrap_or_default())).size(SMALL).color(t.muted),
         text(format!("Memory {}", s.map(|s| format::pct(s.mem.used_fraction())).unwrap_or_default())).size(SMALL).color(t.muted),
     ]
