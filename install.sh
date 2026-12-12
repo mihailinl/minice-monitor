@@ -27,6 +27,11 @@ BIN="$TARGET/release/minice-monitor"
 install -Dm755 "$BIN" "$PREFIX/bin/minice-monitor"
 install -Dm644 data/org.minice.Monitor.desktop "$DATA/applications/org.minice.Monitor.desktop"
 install -Dm644 data/icons/org.minice.Monitor.svg "$DATA/icons/hicolor/scalable/apps/org.minice.Monitor.svg"
+# Hinted PNGs for the small sizes (a scaled SVG blurs at 16-48 px).
+for size in 16 24 32 48 64 128 256; do
+    install -Dm644 "data/icons/hicolor/${size}x${size}/apps/org.minice.Monitor.png" \
+        "$DATA/icons/hicolor/${size}x${size}/apps/org.minice.Monitor.png"
+done
 install -Dm755 uninstall.sh "$DATA/minice-monitor/uninstall.sh"
 
 # Let menus see the new entry at once (optional). No icon cache is written: a stale user cache would hide

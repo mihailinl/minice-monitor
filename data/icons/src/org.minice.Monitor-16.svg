@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<!-- Minice Monitor hinted for 16 px: the silver tile, the chip on whole pixels. -->
+<defs>
+<linearGradient id="sheen" x1="0.33" y1="0" x2="0.67" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.16"/><stop offset="0.58" stop-color="#fff" stop-opacity="0"/></linearGradient>
+</defs>
+<rect x="1" y="1" width="14" height="14" rx="4" fill="#211f31"/>
+<rect x="1" y="1" width="14" height="14" rx="4" fill="rgb(161,161,168)" fill-opacity="0.26"/>
+<rect x="1" y="1" width="14" height="14" rx="4" fill="url(#sheen)"/>
+<rect x="1.5" y="1.5" width="13" height="13" rx="3.5" fill="none" stroke="#fff" stroke-opacity="0.18" stroke-width="1"/>
+<g fill="#d4d4da">
+<path d="M5 5h6v6H5zM6 6v4h4V6z" fill-rule="evenodd"/>
+<rect x="7" y="7" width="2" height="2"/>
+<rect x="6" y="3" width="1" height="2"/><rect x="9" y="3" width="1" height="2"/>
+<rect x="6" y="11" width="1" height="2"/><rect x="9" y="11" width="1" height="2"/>
+<rect x="3" y="6" width="2" height="1"/><rect x="3" y="9" width="2" height="1"/>
+<rect x="11" y="6" width="2" height="1"/><rect x="11" y="9" width="2" height="1"/>
+</g>
+</svg>
