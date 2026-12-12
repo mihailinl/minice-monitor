@@ -44,7 +44,7 @@ fn pad() -> Padding {
 fn spark<'a>(m: &Monitor, t: &Tokens, lines: Vec<(&Series, Color, f32, bool, Fill)>, max: f32, height: f32) -> Element<'a, Msg> {
     let lines = lines
         .into_iter()
-        .map(|(s, color, width, dashed, fill)| Line { values: s.buckets(1, POINTS + 1, m.hist.seq).0, color, width, dashed, fill })
+        .map(|(s, color, width, dashed, fill)| Line { values: s.buckets(1, POINTS + 2, m.hist.seq).0, color, width, dashed, fill })
         .collect();
     let c = Chart { lines, max, slots: POINTS, glide: m.glide(), grid: vec![0.5, 1.0], grid_color: t.white(0.06) };
     canvas(c).width(Length::Fill).height(height).into()

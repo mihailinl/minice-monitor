@@ -1,5 +1,5 @@
 //! Line and area charts that glide: a new sample enters from the right and
-//! the whole line slides one step left over 0.95 s (handoff §5 Motion).
+//! the whole line slides one step left over a second, at an even speed, until the next sample (handoff §5 Motion).
 
 use iced::widget::canvas::{self, Frame, Geometry, LineCap, LineDash, LineJoin, Path, Stroke, gradient};
 use iced::{Color, Point, Rectangle, Renderer, Theme, mouse};
@@ -75,8 +75,9 @@ pub fn clip_x(pts: &[Point], width: f32) -> Vec<Point> {
 impl Chart {
     fn points(&self, line: &Line, size: iced::Size) -> Vec<Point> {
         let n = line.values.len();
-        // One point beyond each edge so the line runs off both sides while gliding.
-        let first = n.saturating_sub(self.slots + 1);
+        // Points beyond each edge so the line runs off both sides while gliding: two on the left, as a glide starts a
+        // little below 0 when the one before had not quite finished (`ui::next_glide_from`).
+        let first = n.saturating_sub(self.slots + 2);
         line.values[first..]
             .iter()
             .enumerate()
@@ -199,11 +200,15 @@ mod tests {
     }
 
     #[test]
-    fn draws_one_extra_point_past_each_edge() {
-        let c = Chart { lines: vec![], max: 1.0, slots: 3, glide: 0.5, grid: vec![], grid_color: Color::WHITE };
+    fn draws_points_past_each_edge() {
         let line = Line { values: (0..10).map(|v| v as f32).collect(), color: Color::WHITE, width: 1.0, dashed: false, fill: Fill::None };
+        let c = Chart { lines: vec![], max: 1.0, slots: 3, glide: 0.5, grid: vec![], grid_color: Color::WHITE };
         let pts = c.points(&line, iced::Size::new(100.0, 10.0));
-        assert_eq!(pts.len(), 4);
-        assert!(pts[0].x < 0.0 && pts[3].x > 100.0 - 1e-3);
+        assert_eq!(pts.len(), 5);
+        assert!(pts[1].x < 0.0 && pts[4].x > 100.0 - 1e-3);
+        // a glide that starts a little below 0 still reaches the left edge (no gap at x = 0)
+        let c = Chart { glide: -0.3, ..c };
+        let pts = c.points(&line, iced::Size::new(100.0, 10.0));
+        assert!(pts[0].x <= 0.0, "the line starts at or left of the edge, not at {}", pts[0].x);
     }
 }

@@ -34,7 +34,8 @@ use std::time::{Duration, Instant};
 /// Wayland app id, the .desktop file's name and the single-instance bus name.
 pub const APP_ID: &str = "org.minice.Monitor";
 
-pub const GLIDE: Duration = Duration::from_millis(950);
+/// How often the sampler reads the system; the charts glide one step per sample.
+pub const SAMPLE_PERIOD: Duration = Duration::from_secs(1);
 pub const EASE: Duration = Duration::from_millis(600);
 pub const TAB_FADE: Duration = Duration::from_millis(340);
 pub const DIALOG_IN: Duration = Duration::from_millis(220);
@@ -192,6 +193,9 @@ pub struct Monitor {
     pub(crate) hist: History,
     /// When the newest sample arrived (the charts glide from here).
     sample_at: Instant,
+    /// Where the glide stood when that sample arrived, one step back (`glide_at`): -0.03 when the last glide had 97 %
+    /// to go, so the charts move on without a jump or a pause.
+    glide_from: f32,
     pub(crate) threads: Vec<Tween>,
     pub(crate) mem_apps: Tween,
     pub(crate) mem_cache: Tween,
@@ -254,6 +258,7 @@ impl Monitor {
             counts: None,
             hist: History::default(),
             sample_at: now,
+            glide_from: 0.0,
             threads: Vec::new(),
             mem_apps: Tween::new(0.0, EASE),
             mem_cache: Tween::new(0.0, EASE),
@@ -303,12 +308,13 @@ impl Monitor {
         if self.moving() { tw.value(self.now) } else { tw.target() }
     }
 
-    /// 0..1: how far the charts have glided towards the newest sample.
+    /// How far the charts have glided towards the newest sample: 1 = there; just after a sample a little below 0
+    /// when the glide before had not quite finished (`glide_at`).
     pub(crate) fn glide(&self) -> f32 {
         if !self.moving() {
             return 1.0;
         }
-        (self.now.saturating_duration_since(self.sample_at).as_secs_f32() / GLIDE.as_secs_f32()).clamp(0.0, 1.0)
+        glide_at(self.glide_from, self.now.saturating_duration_since(self.sample_at))
     }
 
     pub(crate) fn tokens(&self) -> &minice_glass::Tokens {
@@ -328,6 +334,7 @@ impl Monitor {
     fn on_sample(&mut self, s: Arc<Snapshot>) {
         let now = Instant::now();
         self.now = now;
+        self.glide_from = if self.moving() { next_glide_from(self.glide()) } else { 0.0 };
         self.sample_at = now;
         self.hist.push(&s);
         if self.threads.len() != s.cpu.threads.len() {
@@ -560,7 +567,8 @@ impl Monitor {
         }
     }
 
-    fn animating(&self) -> bool {
+    /// What moves now, and so how the window gets its frames: `None` when nothing moves (no frames at all).
+    fn pace(&self) -> Option<Pace> {
         let now = Instant::now();
         let reduced = motion::reduced();
         let tab = now.saturating_duration_since(self.tab_at) < TAB_FADE && !reduced;
@@ -581,35 +589,20 @@ impl Monitor {
             self.col_menu.map(|m| m.1),
             self.fans.menu.as_ref().map(|m| m.2),
         ]
-            .into_iter()
-            .flatten()
-            .any(|at| now.saturating_duration_since(at) < menu::MENU_IN)
+        .into_iter()
+        .flatten()
+        .any(|at| now.saturating_duration_since(at) < menu::MENU_IN)
             && !reduced;
-        let glide =
-            matches!(self.tab, Tab::Overview | Tab::History) && self.moving() && now.saturating_duration_since(self.sample_at) < GLIDE;
+        let glide = matches!(self.tab, Tab::Overview | Tab::History)
+            && self.moving()
+            && glide_at(self.glide_from, now.saturating_duration_since(self.sample_at)) < 1.0;
         let tweens = self.tab == Tab::Overview && self.moving() && now.saturating_duration_since(self.sample_at) < EASE;
         let fans = self.tab == Tab::Overview && self.moving() && self.snap.as_ref().is_some_and(|s| self.fans.animating(&s.fans));
-        tab || dialog || menu || glide || tweens || fans
-    }
-
-    /// Frame interval: 60 fps for the short transitions; for glides about one
-    /// device pixel of movement per frame (Overview's charts move ~16 px/s at
-    /// 125 %: 12.5 fps), which keeps the software renderer's repaints down;
-    /// History's 5 and 30 minute charts move a few pixels a second: 8 and 4 fps.
-    fn frame_ms(&self) -> u64 {
-        let now = Instant::now();
-        if now.saturating_duration_since(self.tab_at) < TAB_FADE || self.overlay_open() {
-            return 16;
-        }
-        let fans = match (&self.snap, self.tab == Tab::Overview && self.moving()) {
-            (Some(s), true) => self.fans.frame_ms(&s.fans),
-            _ => None,
-        };
-        match (self.tab, self.range) {
-            (Tab::History, Range::Min5) => 120,
-            (Tab::History, Range::Min30) => 250,
-            _ => fans.unwrap_or(80).min(80),
-        }
+        pace_of(Moving {
+            transition: tab || dialog || menu,
+            overview: self.tab == Tab::Overview && (glide || tweens || fans),
+            history: (self.tab == Tab::History && glide).then_some(self.range),
+        })
     }
 
     pub fn update(&mut self, m: Msg) -> Task<Msg> {
@@ -942,11 +935,13 @@ impl Monitor {
             samples().map(Msg::Sample),
             show_requests().map(Msg::Show),
         ];
-        if self.animating() {
-            subs.push(minice_glass::frame_tick(self.frame_ms()).map(|_| Msg::Frame));
+        match self.pace() {
+            Some(Pace::Display) => subs.push(minice_glass::frames().map(|_| Msg::Frame)),
+            Some(Pace::Every(ms)) => subs.push(minice_glass::timer(ms).map(|_| Msg::Frame)),
+            None => {}
         }
         if matches!(self.ending.as_ref().map(|e| &e.phase), Some(Phase::Ending(_))) {
-            subs.push(minice_glass::frame_tick(250).map(Msg::Poll));
+            subs.push(minice_glass::timer(250).map(Msg::Poll));
         }
         if self.tab == Tab::Services {
             subs.push(service_feed().map(Msg::Services));
@@ -1085,6 +1080,53 @@ fn veil_style(c: Color, window_radius: f32) -> container::Style {
 /// Snapshots from the sampler thread: one per second, or two every two
 /// seconds while the window is in the background (one repaint instead of
 /// two; the history still gets every second).
+/// How the window gets frames while something moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pace {
+    /// Every frame of the screen the window is on (`minice_glass::frames`): 260 a second on a 260 Hz screen.
+    Display,
+    /// A timer: only for History's 5 and 30 minute charts, which move a few device pixels a second, so a step every
+    /// this many ms is under a quarter of a pixel and no frame of the screen would show more.
+    Every(u64),
+}
+
+/// What moves, for [`pace_of`].
+#[derive(Debug, Clone, Copy, Default)]
+struct Moving {
+    /// A tab fading in, a dialog rising, a menu opening.
+    transition: bool,
+    /// Overview's charts gliding, its bars easing or its fans turning.
+    overview: bool,
+    /// History's charts gliding, at this range.
+    history: Option<Range>,
+}
+
+/// The pace for what moves: the screen's own frames for anything a person watches move; History's slow ranges by a
+/// timer; nothing at all when nothing moves.
+fn pace_of(m: Moving) -> Option<Pace> {
+    if m.transition || m.overview {
+        return Some(Pace::Display);
+    }
+    match m.history? {
+        Range::Min1 => Some(Pace::Display),
+        Range::Min5 => Some(Pace::Every(60)),
+        Range::Min30 => Some(Pace::Every(250)),
+    }
+}
+
+/// How far the charts have glided `since` the newest sample, starting `from` (0, or a little below after a glide
+/// that had not finished): one step per `SAMPLE_PERIOD` at an even speed, held at 1 if the next sample is late.
+pub(crate) fn glide_at(from: f32, since: Duration) -> f32 {
+    (from + since.as_secs_f32() / SAMPLE_PERIOD.as_secs_f32()).min(1.0)
+}
+
+/// Where the next glide starts when a sample arrives while the charts stand at `glide`: the part still to go, one
+/// step back, so the line goes on from where it is (samples come a little early or late; a jump of a few percent
+/// of a step each second reads as a stutter). More than half a step behind (samples bunched up): snap.
+pub(crate) fn next_glide_from(glide: f32) -> f32 {
+    (glide - 1.0).clamp(-0.5, 0.0)
+}
+
 fn samples() -> Subscription<Vec<Arc<Snapshot>>> {
     Subscription::run(|| {
         iced::stream::channel(2, async |mut out: iced::futures::channel::mpsc::Sender<Vec<Arc<Snapshot>>>| {
@@ -1094,7 +1136,7 @@ fn samples() -> Subscription<Vec<Arc<Snapshot>>> {
                 let index = Arc::new(Index::load(&crate::data::desktop::application_dirs()));
                 let s = sampler::Sampler::new(Root::system(), index, crate::data::net::state_file());
                 let mut held: Vec<Arc<Snapshot>> = Vec::with_capacity(2);
-                sampler::spawn(s, Duration::from_secs(1), &DEMAND, &BACKGROUND, move |snap| {
+                sampler::spawn(s, SAMPLE_PERIOD, &DEMAND, &BACKGROUND, move |snap| {
                     held.push(Arc::new(snap));
                     if BACKGROUND.load(Ordering::Relaxed) && held.len() < 2 {
                         return true;
@@ -1195,5 +1237,40 @@ mod tests {
         assert_eq!((r.bottom_left, r.bottom_right, r.top_left), (20.0, 20.0, 0.0));
         let r = veil_style(Color::BLACK, 0.0).border.radius;
         assert_eq!(r.bottom_left, 0.0, "maximized: square");
+    }
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::*;
+
+    #[test]
+    fn charts_glide_on_without_a_jump_or_a_pause() {
+        let ms = Duration::from_millis;
+        // a sample every 1.0 s on the dot: an even glide from 0 to 1
+        assert_eq!(glide_at(0.0, ms(0)), 0.0);
+        assert!((glide_at(0.0, ms(500)) - 0.5).abs() < 1e-6);
+        assert_eq!(glide_at(0.0, ms(1300)), 1.0, "a late sample: held at the edge");
+        // a sample 30 ms early: the glide had 3 % to go, and goes on from there instead of jumping to the end
+        let at = glide_at(0.0, ms(970));
+        let from = next_glide_from(at);
+        assert!((from - -0.03).abs() < 1e-4);
+        let before = at - 1.0; // the same position, counted one step on
+        assert!((glide_at(from, ms(0)) - before).abs() < 1e-6, "no jump when the sample lands");
+        let speed = |f: f32, a: u64, b: u64| (glide_at(f, ms(b)) - glide_at(f, ms(a))) / ((b - a) as f32 / 1000.0);
+        assert!((speed(from, 0, 100) - speed(0.0, 0, 100)).abs() < 1e-3, "the same speed as before");
+        assert_eq!(next_glide_from(1.0), 0.0, "a finished glide starts the next at 0");
+        assert_eq!(next_glide_from(-0.9), -0.5, "samples bunched up: snap half way");
+    }
+
+    #[test]
+    fn frames_only_while_something_moves() {
+        assert_eq!(pace_of(Moving::default()), None, "nothing moves: no frames, no redraws");
+        assert_eq!(pace_of(Moving { transition: true, ..Default::default() }), Some(Pace::Display));
+        assert_eq!(pace_of(Moving { overview: true, ..Default::default() }), Some(Pace::Display), "charts and fans: every display frame");
+        assert_eq!(pace_of(Moving { history: Some(Range::Min1), ..Default::default() }), Some(Pace::Display));
+        assert_eq!(pace_of(Moving { history: Some(Range::Min5), ..Default::default() }), Some(Pace::Every(60)));
+        assert_eq!(pace_of(Moving { history: Some(Range::Min30), ..Default::default() }), Some(Pace::Every(250)));
+        assert_eq!(pace_of(Moving { history: Some(Range::Min30), transition: true, ..Default::default() }), Some(Pace::Display), "a menu opening over a slow chart");
     }
 }

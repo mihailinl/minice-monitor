@@ -7,8 +7,9 @@
 //! A fan turns at a scaled-down speed, one turn every `1150 / RPM` seconds (1,250 RPM: 0.92 s), a pump every
 //! `1600 / RPM` seconds: each keeps an angle that advances every frame by its current speed, so a change of speed is
 //! smooth. They turn only while the window is focused and motion is not reduced (`Monitor::moving`), like the charts
-//! glide. Frames are capped at 25 a second; a picture never turns more than `STEP_DEG` a frame (`MAX_DEG_S`), past
-//! which five blades or six vanes would seem to wobble or run backwards.
+//! glide, on every frame of the screen the window is on (`minice_glass::frames`), each frame by the time since the
+//! last one, so a picture turns as fast on a 60 Hz screen as on a 260 Hz one. A picture never turns faster than
+//! `MAX_DEG_S`.
 
 use super::parts::{LABEL, SMALL};
 use super::{Msg, dialog, menu};
@@ -25,15 +26,11 @@ use std::time::Instant;
 /// Seconds for one turn at 1 RPM: a fan turns once every `1150 / RPM` seconds, a pump every `1600 / RPM`.
 const FAN_TURN: f32 = 1150.0;
 const PUMP_TURN: f32 = 1600.0;
-/// At most this many degrees per frame: five blades repeat every 72°, six vanes every 60°; past half of that a
-/// turn reads as wobbling or running backwards.
-const STEP_DEG: f32 = 24.0;
-/// The shortest frame for turning pictures: 25 frames a second. A turning Overview costs its frame rate (wgpu, the
-/// owner's PC: 2.2 % of a core with the charts alone, ~5.5 % at 30 frames a second).
-const MIN_FRAME_MS: f32 = 40.0;
-/// The fastest a picture turns: `STEP_DEG` a frame at 25 frames a second, 600°/s (a fan above ~1,900 RPM, a pump
-/// above ~2,650 RPM turn at this speed; the number still says the truth).
-const MAX_DEG_S: f32 = STEP_DEG * 1000.0 / MIN_FRAME_MS;
+/// The fastest a picture turns, 600°/s (a fan above ~1,900 RPM, a pump above ~2,650 RPM turn at this speed; the
+/// number still says the truth). Five blades repeat every 72°, six vanes every 60°: a turn of more than half of that
+/// between two frames reads as wobbling or running backwards, and at 600°/s even a 25 Hz frame stays under it (24°;
+/// 10° at 60 Hz, 2.3° at 260 Hz).
+const MAX_DEG_S: f32 = 600.0;
 const NAME_ID: &str = "fan-name";
 
 #[derive(Debug, Clone)]
@@ -163,13 +160,6 @@ impl Fans {
     /// Anything on the Overview that turns.
     pub fn animating(&self, all: &[Fan]) -> bool {
         all.iter().any(|f| f.rpm > 0 && !f.empty)
-    }
-
-    /// The frame interval the fastest shown picture needs (at most `STEP_DEG` a frame, at most 25 frames a second),
-    /// or None when nothing turns.
-    pub fn frame_ms(&self, all: &[Fan]) -> Option<u64> {
-        let fastest = all.iter().filter(|f| !f.empty).map(|f| degrees_per_s(f.rpm, self.kind(f))).fold(0.0, f32::max);
-        (fastest > 0.0).then(|| ((STEP_DEG / fastest) * 1000.0).clamp(MIN_FRAME_MS, 80.0) as u64)
     }
 
     /// The pumps that stopped since the last sample and need a notification: a pump is notified once per stop, after
@@ -630,13 +620,32 @@ mod tests {
     }
 
     #[test]
-    fn frame_rate_follows_the_fastest_picture() {
+    fn the_angle_follows_time_not_frames() {
+        // the same 0.2 s at 260, 60 and 25 frames a second turns a picture by the same angle
+        let all = [fan("a", Kind::Fan, 1150), fan("p", Kind::Pump, 5800)];
+        let t0 = Instant::now();
+        let turned = |hz: u32| {
+            let mut f = Fans::default();
+            let frames = hz / 5;
+            for i in 0..=frames {
+                f.spin(&all, t0 + std::time::Duration::from_secs_f64(i as f64 / hz as f64), true);
+            }
+            (f.angle(&all[0]), f.angle(&all[1]))
+        };
+        let (fan260, pump260) = turned(260);
+        for hz in [60, 25] {
+            let (fan, pump) = turned(hz);
+            assert!((fan - fan260).abs() < 0.05, "{hz} Hz: the fan turned {fan}°, at 260 Hz {fan260}°");
+            assert!((pump - pump260).abs() < 0.05, "{hz} Hz: the pump turned {pump}°, at 260 Hz {pump260}°");
+        }
+        assert!((fan260 - 72.0).abs() < 0.05, "one turn a second: 72° in 0.2 s");
+        assert!((pump260 - 120.0).abs() < 0.05, "a fast pump at the cap: 600°/s");
+    }
+
+    #[test]
+    fn only_turning_pictures_animate() {
         let f = Fans::default();
-        assert_eq!(f.frame_ms(&[fan("a", Kind::Fan, 1250)]), Some(61), "24° a frame at 391°/s");
-        assert_eq!(f.frame_ms(&[fan("a", Kind::Fan, 300)]), Some(80), "never slower than the charts");
-        assert_eq!(f.frame_ms(&[fan("a", Kind::Fan, 9000)]), Some(40), "25 frames a second at most");
-        assert_eq!(f.frame_ms(&[fan("p", Kind::Pump, 5800), fan("a", Kind::Fan, 1250)]), Some(40), "the fast pump decides");
-        assert_eq!(f.frame_ms(&[fan("p", Kind::Pump, 0), fan("a", Kind::Fan, 0)]), None, "nothing turns");
+        assert!(!f.animating(&[fan("p", Kind::Pump, 0), fan("a", Kind::Fan, 0)]), "nothing turns");
         let mut empty = fan("e", Kind::Fan, 0);
         empty.empty = true;
         assert!(!f.animating(&[empty]));
