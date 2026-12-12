@@ -8,13 +8,14 @@
   · `apps` (grouping into apps, process tree, labels) · `desktop` (.desktop index, icon lookup)
   · `kill` (pidfd signals, own-uid targets, `suspended`, `must_keep_running`) · `priority` (nice per thread, what works
   without root) · `details` (Properties, read once) · `reveal` (FileManager1.ShowItems, else xdg-open) · `disk`
-  (/proc/diskstats, physical whole disks) · `swapctl` (per-app MemorySwapMax/MemoryLow via systemctl --user, own prefix
+  (/proc/diskstats, physical whole disks) · `fans` (hwmon fans and pumps: Kind, BOARD_HEADERS, cpu_fan role,
+  empty headers) · `notify` (org.freedesktop.Notifications) · `swapctl` (per-app MemorySwapMax/MemoryLow via systemctl --user, own prefix
   drop-in `50-minice-monitor.conf` with HEADER line, memory.reclaim, /proc/swaps) · `services` (systemd --user over D-Bus: session bus, else $XDG_RUNTIME_DIR/bus;
   NOT the private socket: zbus 5.19 panics on it) · `sampler` (snapshot per tick on a thread; `DEMAND`, `BACKGROUND`).
 - `history.rs` — 30 min ring buffers + chart bucketing. `format.rs` — number formatting.
 - `config.rs` — `~/.config/minice-monitor/settings.conf` (key = value; `columns = cpu,memory,…`).
 - `ui/` — iced 0.14 on minice-glass: `mod` (state, update, subscriptions, frame rate, service feed/actions, `off_thread`),
-  `overview`, `processes` (table, tree), `columns` (Col, Columns set, widths, Cells = one row's values + sort),
+  `overview`, `fans` (Cooling card, fan/pump pictures, CPU/GPU cooling lines, menu, Rename dialog, pump alarm), `processes` (table, tree), `columns` (Col, Columns set, widths, Cells = one row's values + sort),
   `freeze` (Ctrl pause of Processes/Services), `swap` (Memory & swap dialog), `history` (4 cards incl. Disk), `services` (tab + its menu), `menu` (row menu, generic
   `overlay`, submenus), `dialog` (End task / Force quit, Properties, Stop service; shared scrim+card), `chart`, `bars`,
   `card`, `parts` (segmented, table_pane/table_header/header_plate, scroll_style).
@@ -93,6 +94,30 @@
   quad: 94 vs 64 grey). Fixed in glass's iced_tiny_skia (shadow only outside its quad): now 66 vs 64.
 - winit in glass also drops events for released outputs/keyboards/touch now (glass vendor/README.md); Monitor never
   asks winit for a monitor.
+
+## Round 6 (2026-12-12): Cooling (handoff v8 §5; coordinator notes v7 -> v8)
+- [x] Overview in four columns: CPU (3) + Memory; GPU, Network, Cooling, Top processes. CPU card: clock · temp, then
+  CPU fan (AIO: radiator) · pump. GPU card: its fan or "Stopped" (still, muted).
+- [x] Cooling card: pump and fan rows, "N of M spinning" (fans only, empty headers not counted), "Liquid N °C" when
+  the cooler reports it, "Pump stopped" in red; big 44 px pump (else the CPU fan) turning.
+- [x] data/fans.rs: hwmon fan*_input/_label/_max, keys `chip.device.fanN` (stable across boots), rescan every 10 s.
+  Kind fan/pump: label (pump/AIO/WP) or BOARD_HEADERS; CPU-fan role: user pick > table > CPU label > none (never a
+  pump or a card). Owner's board (ASRock B850M Pro RS WiFi, nct6799 at a changing hwmonN): fan1 = Pump (5.6-5.9k
+  RPM at 92 %), fan2 = "Radiator" (CPU-fan role), fan3/fan5 empty headers (hidden; "Show empty headers"), fan4,
+  fan7 chassis (unnamed until he renames them), amdgpu fan1 = GPU. Fixture test `the_owners_board`.
+- [x] Stopped pump: red picture, "Stopped", full red bar, CPU card's pump red; one desktop notification per stop
+  (two samples at 0, re-armed when it turns). Seen in the session with a fixture: `MINICE_MONITOR_FANS_ROOT=DIR`
+  (DIR/sys/class/hwmon/..., e.g. ~/buildfs/tmp/mm-bench/fans-stopped; never stop a real pump).
+- [x] Menus: row: Rename…, Show as pump / fan, Use as CPU fan; card: Show empty headers. settings.conf:
+  `fan.<key>.name`, `fan.<key>.kind`, `fan.cpu`, `fans.show_empty`. Rename dialog: Enter saves, empty = sensor's name.
+- Motion: a fan turns once per 1150/RPM s, a pump per 1600/RPM s, by a per-sensor angle; only focused and without
+  reduced motion; at most 24° a frame and 25 frames a second (a faster picture turns at 600°/s; the number is true).
+- Cost (session, load ~14, wgpu): Overview focused 2.4 -> 4.9 % with everything turning, background 0.30 -> 0.45 %;
+  History 0.9 -> 1.1 / 0.2 -> 0.35; Processes 1.8 -> 2.05 / 0.6 -> 0.75. Board fans are read every second only
+  while Overview is in front (nct6775 refreshes all registers per read: ~0.3 % of a core at 1 Hz), else every 5 s.
+- Open: Liquid temperature is untested on real hardware (no USB AIO here; fixture only). The owner's fan4/fan7
+  names wait for him. Overview focused is above the old 3 % goal while fans turn: lower MIN_FRAME_MS's rate or
+  STEP_DEG if he finds it too much (ui/fans.rs).
 
 ## Notes
 - Kit requests filed in ~/dev/minice-glass/REQUESTS.md (damage cost, image tile, glass-watch wakeups, blur-before-resize).
