@@ -13,6 +13,8 @@ use std::cmp::Ordering;
 use std::time::Instant;
 
 const ROW_H: f32 = 40.0;
+/// The table pane's corner radius; the sticky header's plate follows it at the top.
+pub const PANE_R: f32 = 18.0;
 /// Columns: Name 40 %, CPU 13 %, Memory 15 %, GPU 11 %, Disk 12 %, PID 9 %.
 const W: [u16; 6] = [40, 13, 15, 11, 12, 9];
 /// Tree: where depth 0 starts, the step per level, and the deepest level drawn indented.
@@ -191,7 +193,7 @@ pub fn view(m: &Monitor) -> Element<'_, Msg> {
         .clip(true)
         .style(move |_| container::Style {
             background: Some(view.into()),
-            border: Border { radius: 18.0.into(), width: 1.0, color: ring },
+            border: Border { radius: PANE_R.into(), width: 1.0, color: ring },
             ..Default::default()
         })
         .into()
@@ -234,10 +236,20 @@ fn header_row<'a>(t: &Tokens, sort: Sort) -> Element<'a, Msg> {
             ]
             .padding(Padding { right: 10.0, ..Padding::ZERO })
         )
-        .style(move |_| container::Style { background: Some(bg.into()), ..Default::default() }),
+        .style(move |_| header_plate(bg)),
         hline(bar)
     ]
     .into()
+}
+
+/// The header's dark plate. The pane's `clip` is rectangular, so a square
+/// plate would poke out of the pane's rounded top corners: round its top.
+fn header_plate(bg: Color) -> container::Style {
+    container::Style {
+        background: Some(bg.into()),
+        border: Border { radius: iced::border::top(PANE_R), ..Default::default() },
+        ..Default::default()
+    }
 }
 
 /// The guide lines left of a process row: one vertical per ancestor level that
@@ -510,6 +522,13 @@ mod tests {
         assert!(matches(&a, "10"));
         assert!(!matches(&a, "1"), "pid matches whole");
         assert!(matches(&a, ""));
+    }
+
+    #[test]
+    fn header_plate_follows_the_pane_corners() {
+        let r = header_plate(Color::BLACK).border.radius;
+        assert_eq!((r.top_left, r.top_right), (PANE_R, PANE_R), "rounded like the pane at the top");
+        assert_eq!((r.bottom_left, r.bottom_right), (0.0, 0.0), "square where it meets the rows");
     }
 
     #[test]
