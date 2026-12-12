@@ -90,6 +90,12 @@ pub fn started(at: u64, now: u64) -> String {
     if ago < 60 { format!("{when} · just now") } else { format!("{when} · {} ago", uptime(ago)) }
 }
 
+/// A table cell for a start time: "09:12" today, else "Dec 9".
+pub fn started_short(at: u64, now: u64) -> String {
+    let (day_at, clock) = local(at);
+    if day_at == local(now).0 { clock } else { day_label(at) }
+}
+
 /// (day of the epoch in local time, "HH:MM").
 fn local(t: u64) -> ((i32, i32), String) {
     // SAFETY: localtime_r writes into a local struct.
@@ -202,6 +208,9 @@ mod tests {
         assert_eq!(started(now, now), format!("{clock} · just now"));
         let old = started(now - 40 * 86400, now);
         assert!(old.contains(", ") && old.ends_with("40 d 0 h ago"), "{old}");
+        assert_eq!(started_short(now, now), clock, "today: the clock");
+        let day = started_short(now - 40 * 86400, now);
+        assert!(!day.contains(':') && day.contains(' '), "{day}");
     }
 
     #[test]

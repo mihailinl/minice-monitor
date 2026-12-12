@@ -471,7 +471,16 @@ mod tests {
     #[test]
     fn app_sums_swap_and_the_other_columns() {
         let scope = format!("{APP}/app-steam-5.scope");
-        let mk = |pid, ppid, swap: u64, threads| Process { swap, threads, shared: 10, vram: 1, read_bps: 1.0, write_bps: 2.0, cpu_ticks: 5, ..p(pid, ppid, "steam", &scope, 0.0) };
+        let mk = |pid, ppid, swap: u64, threads| Process {
+            swap,
+            threads,
+            shared: 10,
+            vram: 1,
+            read_bps: 1.0,
+            write_bps: 2.0,
+            cpu_ticks: 5,
+            ..p(pid, ppid, "steam", &scope, 0.0)
+        };
         let apps = group(vec![mk(10, 1, 4 << 20, 3), mk(11, 10, 1 << 20, 2), mk(12, 10, 0, 1)], &index());
         let a = &apps[0];
         assert_eq!(a.swap, 5 << 20, "an app's swap is the sum of its processes'");

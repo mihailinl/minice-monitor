@@ -1,7 +1,8 @@
 //! Processes: apps with their process trees, search, sort, End task.
 
+use super::columns::{self, Cells, Col};
 use super::parts::{self, LABEL, SMALL};
-use super::{Column, Monitor, Msg, Pick, Sort, glyphs};
+use super::{Monitor, Msg, Pick, Sort, glyphs};
 use crate::data::apps::{self, App, Key};
 use crate::data::kill::Target;
 use crate::data::procs::Process;
@@ -12,8 +13,6 @@ use minice_glass::{Tokens, fonts};
 use std::cmp::Ordering;
 
 const ROW_H: f32 = 40.0;
-/// Columns: Name 40 %, CPU 13 %, Memory 15 %, GPU 11 %, Disk 12 %, PID 9 %.
-const W: [u16; 6] = [40, 13, 15, 11, 12, 9];
 /// Tree: where depth 0 starts, the step per level, and the deepest level drawn indented.
 const INDENT0: f32 = 28.0;
 const STEP: f32 = 18.0;
@@ -93,30 +92,14 @@ pub fn is_suspended(mut states: impl Iterator<Item = char>) -> bool {
     any && all
 }
 
-fn cmp_f32(a: f32, b: f32) -> Ordering {
-    a.partial_cmp(&b).unwrap_or(Ordering::Equal)
-}
-
 pub fn cmp_apps(sort: Sort, a: &App, b: &App) -> Ordering {
-    let o = match sort.by {
-        Column::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-        Column::Cpu => cmp_f32(a.cpu, b.cpu),
-        Column::Memory => a.mem.cmp(&b.mem),
-        Column::Gpu => cmp_f32(a.gpu, b.gpu),
-        Column::Disk => cmp_f32(a.disk_bps, b.disk_bps),
-    };
+    let o = columns::cmp(sort.by, &Cells::of_app(a), &Cells::of_app(b));
     let o = if sort.desc { o.reverse() } else { o };
     o.then_with(|| a.name.cmp(&b.name)).then_with(|| a.leader.cmp(&b.leader))
 }
 
 pub fn cmp_procs(sort: Sort, a: &Process, b: &Process) -> Ordering {
-    let o = match sort.by {
-        Column::Name => a.comm.to_lowercase().cmp(&b.comm.to_lowercase()),
-        Column::Cpu => cmp_f32(a.cpu, b.cpu),
-        Column::Memory => a.mem.cmp(&b.mem),
-        Column::Gpu => cmp_f32(a.gpu, b.gpu),
-        Column::Disk => cmp_f32(a.disk_bps, b.disk_bps),
-    };
+    let o = columns::cmp(sort.by, &Cells::of_proc(a), &Cells::of_proc(b));
     let o = if sort.desc { o.reverse() } else { o };
     o.then_with(|| a.pid.cmp(&b.pid))
 }
@@ -135,6 +118,11 @@ pub fn view(m: &Monitor) -> Element<'_, Msg> {
     let mut apps: Vec<&App> = m.apps.iter().filter(|a| matches(a, m.search.trim())).collect();
     apps.sort_by(|a, b| cmp_apps(m.sort, a, b));
     let mem_hot = m.snap.as_ref().map(|s| s.mem.total as f32 / 6.0).unwrap_or(5e9).max(1e9);
+    let cols = m.columns.visible();
+    // The pane, less the body's margins, its ring and the scroll bar's lane.
+    let shares = portions(&columns::widths(&cols, (m.size.width - 28.0 - 2.0 - 10.0).max(100.0)));
+    let now_secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let ctx = Ctx { cols: &cols, shares: &shares, mem_hot, now_secs, boot: m.boot_secs, clk: m.clk };
 
     let mut rows = column![];
     let mut shown = 0usize;
@@ -155,7 +143,7 @@ pub fn view(m: &Monitor) -> Element<'_, Msg> {
             26.0,
             is_suspended(app.procs.iter().map(|p| p.state)),
         );
-        rows = rows.push(table_row(t, m, pick, name, app.cpu, app.mem, app.gpu, app.disk_bps, app.leader, mem_hot));
+        rows = rows.push(table_row(t, m, pick, name, &Cells::of_app(app), &ctx));
         if expanded && app.procs.len() > 1 {
             let sort = m.sort;
             let roots = apps::tree(&app.procs, &|a, b| cmp_procs(sort, a, b));
@@ -170,13 +158,12 @@ pub fn view(m: &Monitor) -> Element<'_, Msg> {
                 let toggle = Msg::ToggleProc(target);
                 let name =
                     name_cell(t, app, r.expanded, r.has_children, &label, None, &r.guides, Some(r.depth), toggle, 26.0, p.state == 'T');
-                rows =
-                    rows.push(table_row(t, m, Pick::Proc(app.key.clone(), target), name, p.cpu, p.mem, p.gpu, p.disk_bps, p.pid, mem_hot));
+                rows = rows.push(table_row(t, m, Pick::Proc(app.key.clone(), target), name, &Cells::of_proc(p), &ctx));
             }
         }
     }
 
-    let header = header_row(t, m.sort);
+    let header = header_row(t, m.sort, &cols, &shares);
     let total = m.counts.map(|c| c.processes).unwrap_or(0);
     let s = m.snap.as_deref();
     let status = row![
@@ -196,33 +183,47 @@ pub fn view(m: &Monitor) -> Element<'_, Msg> {
     parts::table_pane(t, header, rows, status)
 }
 
-fn header_row<'a>(t: &Tokens, sort: Sort) -> Element<'a, Msg> {
-    let cell = |label: &'static str, col: Option<Column>, w: u16, right: bool, pad: Padding| -> Element<'a, Msg> {
-        let on = col.is_some_and(|c| c == sort.by);
+/// Widths as fill portions (tenths of a pixel), so the row fills exactly
+/// whatever the pane's real width.
+fn portions(widths: &[f32]) -> Vec<u16> {
+    widths.iter().map(|w| (w * 10.0).round().clamp(1.0, 60_000.0) as u16).collect()
+}
+
+/// A cell's padding: 18 at the table's outer edges, 12 between columns
+/// (8 around the plates of CPU and Memory).
+fn cell_pad(col: Col, first: bool, last: bool, header: bool) -> Padding {
+    let inner = if !header && matches!(col, Col::Cpu | Col::Memory) { 8.0 } else { 12.0 };
+    let left = if first { if header { 18.0 } else { 10.0 } } else { inner };
+    let right = if last { 18.0 } else { inner };
+    Padding { top: 0.0, right, bottom: 0.0, left }
+}
+
+fn header_row<'a>(t: &Tokens, sort: Sort, cols: &[Col], shares: &[u16]) -> Element<'a, Msg> {
+    let mut cells = row![];
+    for (i, (&col, &share)) in cols.iter().zip(shares).enumerate() {
+        let on = col == sort.by;
         let color = if on { t.ink } else { t.muted };
-        let mut r = row![text(label).size(SMALL).font(fonts::MEDIUM).color(color)].spacing(6).align_y(Alignment::Center);
+        let mut r = row![text(col.header()).size(SMALL).font(fonts::MEDIUM).color(color).wrapping(text::Wrapping::None)]
+            .spacing(6)
+            .align_y(Alignment::Center);
         if on {
             r = r.push(parts::icon(if sort.desc { glyphs::SORT_DOWN } else { glyphs::SORT_UP }, 12.0, 2.0, color));
         }
-        let inner: Element<'a, Msg> = match col {
-            Some(c) => button(r).padding(0).style(|_, _| button::Style::default()).on_press(Msg::Sort(c)).into(),
-            None => r.into(),
+        let inner: Element<'a, Msg> = if col.sortable() {
+            button(r).padding(0).style(|_, _| button::Style::default()).on_press(Msg::Sort(col)).into()
+        } else {
+            r.into()
         };
-        let c = container(inner).width(Length::FillPortion(w)).height(38).center_y(38).padding(pad);
-        if right { c.align_x(iced::alignment::Horizontal::Right).into() } else { c.into() }
-    };
-    let p = |l: f32, r: f32| Padding { top: 0.0, right: r, bottom: 0.0, left: l };
-    parts::table_header(
-        t,
-        row![
-            cell("Name", Some(Column::Name), W[0], false, p(18.0, 12.0)),
-            cell("CPU", Some(Column::Cpu), W[1], true, p(12.0, 12.0)),
-            cell("Memory", Some(Column::Memory), W[2], true, p(12.0, 12.0)),
-            cell("GPU", Some(Column::Gpu), W[3], true, p(12.0, 12.0)),
-            cell("Disk", Some(Column::Disk), W[4], true, p(12.0, 12.0)),
-            cell("PID", None, W[5], true, p(12.0, 18.0)),
-        ],
-    )
+        let c = container(inner)
+            .width(Length::FillPortion(share))
+            .height(38)
+            .center_y(38)
+            .padding(cell_pad(col, i == 0, i + 1 == cols.len(), true))
+            .clip(true);
+        cells = cells.push(if col.is_text() { c } else { c.align_x(iced::alignment::Horizontal::Right) });
+    }
+    // A right click anywhere on the titles opens the column picker.
+    mouse_area(parts::table_header(t, cells)).on_right_press(Msg::ColumnMenu).into()
 }
 
 /// The guide lines left of a process row: one vertical per ancestor level that
@@ -325,37 +326,62 @@ fn name_cell<'a>(
     r.push(name).into()
 }
 
-#[allow(clippy::too_many_arguments)]
-fn table_row<'a>(
-    t: &Tokens,
-    m: &Monitor,
-    pick: Pick,
-    name: Element<'a, Msg>,
-    cpu: f32,
-    mem: u64,
-    gpu: f32,
-    disk: f32,
-    pid: u32,
+/// What every row of one frame shares.
+struct Ctx<'c> {
+    cols: &'c [Col],
+    shares: &'c [u16],
     mem_hot: f32,
-) -> Element<'a, Msg> {
+    now_secs: u64,
+    /// When the machine booted (epoch seconds) and the clock tick rate:
+    /// turn `stat` start times and CPU ticks into time.
+    boot: u64,
+    clk: f64,
+}
+
+/// One cell's content.
+fn cell<'a>(t: &Tokens, col: Col, c: &Cells, x: &Ctx) -> Element<'a, Msg> {
+    let num = |s: String, quiet: bool| text(s).size(LABEL).color(if quiet { t.muted } else { t.ink }).wrapping(text::Wrapping::None);
+    let word = |s: String| text(s).size(LABEL).color(t.ink).wrapping(text::Wrapping::None);
+    let mono = |s: String| text(s).size(SMALL).font(parts::mono()).color(t.muted).wrapping(text::Wrapping::None);
+    let bytes = |b: u64| num(format::mem(b), b < 1 << 20);
+    let rate = |bps: f32| num(format::rate(bps as f64), bps < 0.05 * 1024.0);
+    match col {
+        Col::Name => Space::new().into(),
+        Col::Cpu => parts::plate(t, format::pct_fine(c.cpu), if c.cpu * 100.0 <= 0.05 { 0.0 } else { c.cpu / CPU_HOT }, 48.0),
+        Col::Memory => parts::plate(t, format::mem(c.mem), if c.mem < 50 << 20 { 0.0 } else { c.mem as f32 / x.mem_hot }, 60.0),
+        Col::Gpu => num(if c.gpu < 0.005 { "0%".into() } else { format::pct(c.gpu) }, c.gpu < 0.005).into(),
+        Col::Disk => rate(c.disk).into(),
+        Col::DiskRead => rate(c.read).into(),
+        Col::DiskWrite => rate(c.write).into(),
+        Col::Swap => bytes(c.swap).into(),
+        Col::Shared => bytes(c.shared).into(),
+        Col::GpuMem => bytes(c.vram).into(),
+        Col::Threads => num(format::count(c.threads as u64), false).into(),
+        Col::CpuTime => num(format::cpu_time(c.cpu_ticks as f64 / x.clk), c.cpu_ticks == 0).into(),
+        Col::Priority => {
+            let level = crate::data::priority::LEVELS[crate::data::priority::level_of(c.nice)].0;
+            word(if c.nice == 0 { level.into() } else { format!("{level} ({})", c.nice) }).into()
+        }
+        Col::State => word(columns::state_short(c.state).into()).into(),
+        Col::User => word(crate::data::details::user_name_cached(c.uid).to_string()).into(),
+        Col::Started => num(format::started_short(x.boot + (c.start as f64 / x.clk) as u64, x.now_secs), false).into(),
+        Col::Pid => mono(c.pid.to_string()).into(),
+        // A long command line would lay out text nobody sees: the cell clips at ~200 characters anyway.
+        Col::Command => mono(c.cmdline.join(" ").chars().take(200).collect()).into(),
+        Col::Scope => mono(crate::data::details::scope(c.cgroup).to_string()).into(),
+    }
+}
+
+fn table_row<'a>(t: &Tokens, m: &Monitor, pick: Pick, name: Element<'a, Msg>, c: &Cells, x: &Ctx) -> Element<'a, Msg> {
     let selected = m.selected.as_ref() == Some(&pick);
-    let num = |s: String, c: Color| text(s).size(LABEL).color(c);
-    let cell = |e: Element<'a, Msg>, w: u16, pad: Padding| {
-        container(e).width(Length::FillPortion(w)).height(ROW_H).center_y(ROW_H).align_x(iced::alignment::Horizontal::Right).padding(pad)
-    };
-    let p = |l: f32, r: f32| Padding { top: 0.0, right: r, bottom: 0.0, left: l };
-    let cpu_heat = if cpu * 100.0 <= 0.05 { 0.0 } else { cpu / CPU_HOT };
-    let mem_heat = if mem < 50 << 20 { 0.0 } else { mem as f32 / mem_hot };
-    let gpu_c = if gpu < 0.005 { t.muted } else { t.ink };
-    let disk_c = if disk < 0.05 * 1024.0 { t.muted } else { t.ink };
-    let content = row![
-        container(name).width(Length::FillPortion(W[0])).height(ROW_H).center_y(ROW_H).padding(p(10.0, 12.0)).clip(true),
-        cell(parts::plate(t, format::pct_fine(cpu), cpu_heat, 48.0), W[1], p(8.0, 8.0)),
-        cell(parts::plate(t, format::mem(mem), mem_heat, 60.0), W[2], p(8.0, 8.0)),
-        cell(num(if gpu < 0.005 { "0%".into() } else { format::pct(gpu) }, gpu_c).into(), W[3], p(12.0, 12.0)),
-        cell(num(format::rate(disk as f64), disk_c).into(), W[4], p(12.0, 12.0)),
-        cell(text(pid.to_string()).size(SMALL).font(parts::mono()).color(t.muted).into(), W[5], p(12.0, 18.0)),
-    ];
+    let mut content = row![];
+    let mut name = Some(name);
+    for (i, (&col, &share)) in x.cols.iter().zip(x.shares).enumerate() {
+        let inner = if col == Col::Name { name.take().unwrap_or_else(|| Space::new().into()) } else { cell(t, col, c, x) };
+        let pad = cell_pad(col, i == 0, i + 1 == x.cols.len(), false);
+        let e = container(inner).width(Length::FillPortion(share)).height(ROW_H).center_y(ROW_H).padding(pad).clip(true);
+        content = content.push(if col.is_text() { e } else { e.align_x(iced::alignment::Horizontal::Right) });
+    }
     let (hover_bg, sel_bg, line) = (t.white(0.04), t.white(0.1), t.white(0.05));
     let menu = Msg::RowMenu(pick.clone());
     let b = button(content).padding(0).width(Length::Fill).on_press(Msg::Select(pick)).style(move |_, st| button::Style {
@@ -422,7 +448,7 @@ mod tests {
         let mut v = [&a, &b];
         v.sort_by(|x, y| cmp_apps(Sort::default(), x, y));
         assert_eq!(v[0].name, "cargo", "CPU, highest first");
-        v.sort_by(|x, y| cmp_apps(Sort { by: Column::Name, desc: false }, x, y));
+        v.sort_by(|x, y| cmp_apps(Sort { by: Col::Name, desc: false }, x, y));
         assert_eq!(v[0].name, "Brave", "names ignore case");
         assert!(matches(&b, "RUST"));
         assert!(matches(&a, "10"));

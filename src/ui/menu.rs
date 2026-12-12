@@ -17,7 +17,16 @@ use std::time::{Duration, Instant};
 pub const MENU_W: f32 = 240.0;
 pub const SUB_W: f32 = 220.0;
 pub const MENU_IN: Duration = Duration::from_millis(160);
-const ITEM_H: f32 = 34.0;
+pub const ITEM_H: f32 = 34.0;
+/// Lines of a long list of choices (the column picker), so it fits the
+/// smallest window: menus of more than [`DENSE_FROM`] lines.
+pub const DENSE_H: f32 = 28.0;
+pub const DENSE_FROM: usize = 14;
+
+/// The line height of a menu with these items.
+pub fn line_height(items: &[Item]) -> f32 {
+    if items.len() > DENSE_FROM { DENSE_H } else { ITEM_H }
+}
 const SEP_H: f32 = 9.0;
 const PAD: f32 = 6.0;
 const GAP: f32 = 1.0;
@@ -44,6 +53,8 @@ pub enum Act {
     ForceQuit,
     /// On a row of the Services table.
     Service(SvcAct),
+    /// The column picker: show or hide this column.
+    Column(super::columns::Col),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,9 +116,9 @@ impl Item {
         }
         self
     }
-    fn height(&self) -> f32 {
+    fn height(&self, line_h: f32) -> f32 {
         match self {
-            Item::Act { .. } => ITEM_H,
+            Item::Act { .. } => line_h,
             Item::Sep => SEP_H,
             Item::Note(_) => NOTE_H,
         }
@@ -229,14 +240,33 @@ impl RowMenu {
     }
 }
 
-pub fn height(items: &[Item]) -> f32 {
+pub fn height(items: &[Item], line_h: f32) -> f32 {
     let n = items.len() as f32;
-    2.0 * PAD + items.iter().map(Item::height).sum::<f32>() + GAP * (n - 1.0).max(0.0)
+    2.0 * PAD + items.iter().map(|it| it.height(line_h)).sum::<f32>() + GAP * (n - 1.0).max(0.0)
 }
 
 /// Top of item `i` inside its plate.
-pub fn item_top(items: &[Item], i: usize) -> f32 {
-    PAD + items[..i].iter().map(|it| it.height() + GAP).sum::<f32>()
+pub fn item_top(items: &[Item], i: usize, line_h: f32) -> f32 {
+    PAD + items[..i].iter().map(|it| it.height(line_h) + GAP).sum::<f32>()
+}
+
+/// The column picker: every column with a check by the shown ones, in
+/// groups (name; what it uses; what it is; its command and scope). Name is
+/// always shown, so its line is checked and greyed.
+pub fn column_items(cols: super::columns::Columns) -> Vec<Item> {
+    use super::columns::{ALL, Col};
+    let mut v = Vec::with_capacity(ALL.len() + 3);
+    for c in ALL {
+        if matches!(c, Col::Cpu | Col::Threads | Col::Command) {
+            v.push(Item::Sep);
+        }
+        let mut it = act("", c.menu_label(), Act::Column(c)).checked(cols.is_on(c));
+        if c == Col::Name {
+            it = it.enabled(false).hint("Always shown");
+        }
+        v.push(it);
+    }
+    v
 }
 
 /// Where the menu opens: at the pointer, flipped left / up when it would
@@ -270,7 +300,7 @@ fn floating(t: &Tokens) -> container::Style {
     }
 }
 
-fn plate<'a>(t: &Tokens, items: &[Item], width: f32, sub_of: Option<Sub>, open: Option<Sub>) -> Element<'a, Msg> {
+fn plate<'a>(t: &Tokens, items: &[Item], width: f32, sub_of: Option<Sub>, open: Option<Sub>, line_h: f32) -> Element<'a, Msg> {
     let mut col = Column::new().spacing(GAP);
     for it in items {
         match it {
@@ -315,7 +345,7 @@ fn plate<'a>(t: &Tokens, items: &[Item], width: f32, sub_of: Option<Sub>, open: 
                 let lit = opens.is_some() && opens == open;
                 let hover = t.white(0.08);
                 let mut b =
-                    button(container(line).center_y(Length::Fill).padding([0, 10])).width(Length::Fill).height(ITEM_H).padding(0).style(
+                    button(container(line).center_y(Length::Fill).padding([0, 10])).width(Length::Fill).height(line_h).padding(0).style(
                         move |_, st| button::Style {
                             background: (lit || (alpha == 1.0 && matches!(st, button::Status::Hovered | button::Status::Pressed)))
                                 .then(|| hover.into()),
@@ -359,17 +389,18 @@ pub fn overlay<'a>(
     now: Instant,
 ) -> Element<'a, Msg> {
     let p = motion::progress(opened, MENU_IN, now);
+    let line_h = line_height(&items);
     let t = &t.faded(p);
-    let h = height(&items);
+    let h = height(&items, line_h);
     let o = origin(at, Size::new(MENU_W, h), window);
     let lift = 4.0 * (1.0 - p);
     let y = o.y + if o.y < at.y { lift } else { -lift };
     let catcher = mouse_area(Space::new().width(Length::Fill).height(Length::Fill)).on_press(Msg::CloseMenu).on_right_press(Msg::CloseMenu);
-    let mut layers = stack![opaque(catcher), pin(plate(t, &items, MENU_W, None, sub.as_ref().map(|s| s.0))).x(o.x).y(y)];
+    let mut layers = stack![opaque(catcher), pin(plate(t, &items, MENU_W, None, sub.as_ref().map(|s| s.0), line_h)).x(o.x).y(y)];
     if let Some((sub, sub_items)) = sub {
         let parent = items.iter().position(|it| matches!(it, Item::Act { act: Act::Open(s), .. } if *s == sub)).unwrap_or(0);
-        let so = sub_origin(Point::new(o.x, y), item_top(&items, parent), Size::new(SUB_W, height(&sub_items)), window);
-        layers = layers.push(pin(plate(t, &sub_items, SUB_W, Some(sub), None)).x(so.x).y(so.y));
+        let so = sub_origin(Point::new(o.x, y), item_top(&items, parent, line_h), Size::new(SUB_W, height(&sub_items, line_h)), window);
+        layers = layers.push(pin(plate(t, &sub_items, SUB_W, Some(sub), None, line_h)).x(so.x).y(so.y));
     }
     layers.into()
 }
@@ -435,14 +466,32 @@ mod tests {
     #[test]
     fn geometry() {
         let items = menu().items();
-        assert_eq!(height(&items), 12.0 + 7.0 * ITEM_H + 2.0 * SEP_H + 8.0);
-        assert_eq!(item_top(&items, 0), PAD);
-        assert_eq!(item_top(&items, 3), PAD + 2.0 * (ITEM_H + GAP) + SEP_H + GAP);
+        assert_eq!(height(&items, ITEM_H), 12.0 + 7.0 * ITEM_H + 2.0 * SEP_H + 8.0);
+        assert_eq!(item_top(&items, 0, ITEM_H), PAD);
+        assert_eq!(item_top(&items, 3, ITEM_H), PAD + 2.0 * (ITEM_H + GAP) + SEP_H + GAP);
         let w = Size::new(1180.0, 740.0);
         assert_eq!(origin(Point::new(100.0, 100.0), Size::new(240.0, 300.0), w), Point::new(100.0, 100.0));
         assert_eq!(origin(Point::new(1100.0, 600.0), Size::new(240.0, 300.0), w), Point::new(860.0, 300.0), "flips at the edges");
         assert_eq!(sub_origin(Point::new(100.0, 100.0), 50.0, Size::new(220.0, 200.0), w), Point::new(338.0, 144.0));
         assert_eq!(sub_origin(Point::new(800.0, 100.0), 50.0, Size::new(220.0, 200.0), w).x, 582.0, "left when no room");
         assert_eq!(sub_origin(Point::new(100.0, 600.0), 100.0, Size::new(220.0, 200.0), w).y, 536.0, "stays inside");
+    }
+
+    #[test]
+    fn column_picker_lists_every_column_checked_when_shown() {
+        use super::super::columns::{ALL, Col, Columns};
+        let mut cols = Columns::default();
+        cols.toggle(Col::Swap);
+        let items = column_items(cols);
+        let lines: Vec<_> = items.iter().filter(|it| matches!(it, Item::Act { .. })).collect();
+        assert_eq!(lines.len(), ALL.len(), "every column is offered");
+        let checked = |c: Col| items.iter().any(|it| matches!(it, Item::Act { act: Act::Column(x), checked: true, .. } if *x == c));
+        assert!(checked(Col::Name) && checked(Col::Cpu) && checked(Col::Swap) && checked(Col::Pid));
+        assert!(!checked(Col::Threads) && !checked(Col::Command));
+        assert!(!enabled(&items, "Name"), "Name cannot be hidden");
+        assert!(enabled(&items, "Swap") && enabled(&items, "CPU"));
+        assert_eq!(line_height(&items), DENSE_H, "a long list gets dense lines");
+        assert_eq!(line_height(&menu().items()), ITEM_H);
+        assert!(height(&items, DENSE_H) <= 620.0 - 8.0, "fits the smallest window: {}", height(&items, DENSE_H));
     }
 }

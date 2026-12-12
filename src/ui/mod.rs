@@ -4,6 +4,7 @@ mod activate;
 mod bars;
 mod card;
 mod chart;
+mod columns;
 mod dialog;
 mod glyphs;
 mod history;
@@ -72,24 +73,15 @@ impl Tab {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Column {
-    Name,
-    Cpu,
-    Memory,
-    Gpu,
-    Disk,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sort {
-    pub by: Column,
+    pub by: columns::Col,
     /// Highest first.
     pub desc: bool,
 }
 
 impl Default for Sort {
     fn default() -> Self {
-        Sort { by: Column::Cpu, desc: true }
+        Sort { by: columns::Col::Cpu, desc: true }
     }
 }
 
@@ -145,7 +137,9 @@ pub enum Msg {
     Frame,
     Tab(Tab),
     Range(Range),
-    Sort(Column),
+    Sort(columns::Col),
+    /// Right click on the table's titles: the column picker.
+    ColumnMenu,
     Search(String),
     Select(Pick),
     Toggle(Key),
@@ -209,6 +203,13 @@ pub struct Monitor {
     svc_menu: Option<services::SvcMenu>,
     /// Stop asked for, waiting for its confirmation.
     svc_stop: Option<(crate::data::services::Service, Instant)>,
+    /// The Processes table's shown columns (saved in the settings file).
+    pub(crate) columns: columns::Columns,
+    /// The column picker: where it opened, and when.
+    col_menu: Option<(Point, Instant)>,
+    /// Boot time (epoch seconds) and clock ticks per second, for start and CPU times.
+    pub(crate) boot_secs: u64,
+    pub(crate) clk: f64,
     /// The pointer in window coordinates (where a menu opens).
     cursor: Point,
     now: Instant,
@@ -220,6 +221,13 @@ impl Monitor {
         DEMAND.store(tab.demand().to_u8(), Ordering::Relaxed);
         let mut glass = Glass::new();
         glass.resized(Size::new(1180.0, 740.0));
+        let cols = crate::config::file()
+            .and_then(|f| crate::config::load(&f, "columns"))
+            .map(|v| columns::Columns::from_config(&v))
+            .unwrap_or_default();
+        sampler::WANT_SWAP.store(cols.is_on(columns::Col::Swap), Ordering::Relaxed);
+        // SAFETY: sysconf has no preconditions.
+        let clk = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64;
         let m = Monitor {
             glass,
             id: None,
@@ -250,6 +258,10 @@ impl Monitor {
             svc_selected: None,
             svc_menu: None,
             svc_stop: None,
+            columns: cols,
+            col_menu: None,
+            boot_secs: crate::data::details::boot_time(&Root::system()).unwrap_or(0),
+            clk,
             cursor: Point::ORIGIN,
             now,
         };
@@ -373,9 +385,31 @@ impl Monitor {
         }
     }
 
+    /// Shows or hides a column, at once and for the next start. The picker
+    /// stays open, so several can be changed in one go.
+    fn toggle_column(&mut self, c: columns::Col) {
+        if !self.columns.toggle(c) {
+            return;
+        }
+        if !self.columns.is_on(self.sort.by) {
+            self.sort = Sort::default();
+            if !self.columns.is_on(self.sort.by) {
+                self.sort = Sort { by: columns::Col::Name, desc: false };
+            }
+        }
+        sampler::WANT_SWAP.store(self.columns.is_on(columns::Col::Swap), Ordering::Relaxed);
+        if let Some(f) = crate::config::file() {
+            let _ = crate::config::save(&f, "columns", &self.columns.to_config());
+        }
+    }
+
     fn menu_act(&mut self, a: menu::Act) -> Task<Msg> {
         if let menu::Act::Service(sa) = a {
             return self.service_act(sa);
+        }
+        if let menu::Act::Column(c) = a {
+            self.toggle_column(c);
+            return Task::none();
         }
         let Some(m) = self.menu.clone() else { return Task::none() };
         let root = Root::system();
@@ -408,14 +442,19 @@ impl Monitor {
             menu::Act::CopyCommand => return iced::clipboard::write(m.cmdline),
             menu::Act::EndTask => self.ask_end(&m.pick, false),
             menu::Act::ForceQuit => self.ask_end(&m.pick, true),
-            menu::Act::Service(_) => {}
+            menu::Act::Service(_) | menu::Act::Column(_) => {}
         }
         Task::none()
     }
 
     /// A menu or dialog is over the window.
     fn overlay_open(&self) -> bool {
-        self.ending.is_some() || self.props.is_some() || self.menu.is_some() || self.svc_menu.is_some() || self.svc_stop.is_some()
+        self.ending.is_some()
+            || self.props.is_some()
+            || self.menu.is_some()
+            || self.svc_menu.is_some()
+            || self.svc_stop.is_some()
+            || self.col_menu.is_some()
     }
 
     fn service_act(&mut self, a: menu::SvcAct) -> Task<Msg> {
@@ -471,7 +510,7 @@ impl Monitor {
             .flatten()
             .any(|at| now.saturating_duration_since(at) < DIALOG_IN)
             && !reduced;
-        let menu = [self.menu.as_ref().map(|m| m.opened), self.svc_menu.as_ref().map(|m| m.opened)]
+        let menu = [self.menu.as_ref().map(|m| m.opened), self.svc_menu.as_ref().map(|m| m.opened), self.col_menu.map(|m| m.1)]
             .into_iter()
             .flatten()
             .any(|at| now.saturating_duration_since(at) < menu::MENU_IN)
@@ -548,9 +587,10 @@ impl Monitor {
                     use iced::keyboard::{Key, key::Named};
                     let calm = !self.overlay_open();
                     match key {
-                        Key::Named(Named::Escape) if self.menu.is_some() || self.svc_menu.is_some() => {
+                        Key::Named(Named::Escape) if self.menu.is_some() || self.svc_menu.is_some() || self.col_menu.is_some() => {
                             self.menu = None;
                             self.svc_menu = None;
+                            self.col_menu = None;
                         }
                         Key::Named(Named::Escape) if self.svc_stop.is_some() => self.svc_stop = None,
                         Key::Named(Named::Escape) if self.ending.is_some() => self.ending = None,
@@ -576,7 +616,12 @@ impl Monitor {
                 self.now = Instant::now();
             }
             Msg::Sort(c) => {
-                self.sort = if self.sort.by == c { Sort { by: c, desc: !self.sort.desc } } else { Sort { by: c, desc: c != Column::Name } };
+                self.sort = if self.sort.by == c { Sort { by: c, desc: !self.sort.desc } } else { Sort { by: c, desc: !c.is_text() } };
+            }
+            Msg::ColumnMenu => {
+                if !self.overlay_open() {
+                    self.col_menu = Some((self.cursor, Instant::now()));
+                }
             }
             Msg::Search(s) => self.search = s,
             Msg::Select(p) => self.selected = Some(p),
@@ -612,6 +657,7 @@ impl Monitor {
             Msg::CloseMenu => {
                 self.menu = None;
                 self.svc_menu = None;
+                self.col_menu = None;
             }
             Msg::Services(r) => match r {
                 Ok(list) => {
@@ -758,6 +804,9 @@ impl Monitor {
         }
         if let Some(m) = &self.svc_menu {
             layers = layers.push(services::view_menu(t, m, self.size, self.now));
+        }
+        if let Some((at, opened)) = self.col_menu {
+            layers = layers.push(menu::overlay(t, menu::column_items(self.columns), None, at, opened, self.size, self.now));
         }
         frame::glass_frame(layers, g.frame_look(), Msg::Resize).into()
     }

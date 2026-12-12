@@ -119,6 +119,15 @@ pub fn scope(cgroup: &str) -> &str {
     cgroup.rsplit('/').next().unwrap_or(cgroup)
 }
 
+/// [`user_name`], looked up once per uid (the table asks every frame).
+pub fn user_name_cached(uid: u32) -> std::sync::Arc<str> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+    static NAMES: Mutex<Option<HashMap<u32, Arc<str>>>> = Mutex::new(None);
+    let mut g = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    g.get_or_insert_with(HashMap::new).entry(uid).or_insert_with(|| user_name(uid).into()).clone()
+}
+
 /// The account name for `uid` (`getpwuid_r`), or the number.
 pub fn user_name(uid: u32) -> String {
     let mut buf = vec![0u8; 4096];
@@ -174,6 +183,8 @@ mod tests {
         assert!(d.env.is_some());
         assert_eq!(d.uid, crate::data::kill::my_uid());
         assert!(!user_name(d.uid).is_empty());
+        assert_eq!(&*user_name_cached(d.uid), user_name(d.uid));
+        assert_eq!(&*user_name_cached(0), "root");
     }
 
     #[test]

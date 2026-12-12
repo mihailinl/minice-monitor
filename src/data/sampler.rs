@@ -99,10 +99,15 @@ pub struct Sampler {
     icon_theme: Option<String>,
     icon_dirs: Vec<PathBuf>,
     icons: HashMap<String, Option<Arc<Path>>>,
+    /// Read swap per process (the Swap column is on), set before each tick.
+    pub want_swap: bool,
 }
 
 /// What the visible view needs, as [`Demand`] in a u8; the UI sets it.
 pub static DEMAND: AtomicU8 = AtomicU8::new(1);
+
+/// The Swap column is shown: read each process's swap on full table reads.
+pub static WANT_SWAP: AtomicBool = AtomicBool::new(false);
 
 /// True while the window is in the background (not focused): the process
 /// table is then read half as often, and the UI takes snapshots in pairs.
@@ -165,6 +170,7 @@ impl Sampler {
                 .and_then(|k| super::desktop::kde_icon_theme(&k)),
             icon_dirs: super::desktop::data_dirs(),
             icons: HashMap::new(),
+            want_swap: false,
             clk_tck: if clk > 0 { clk as f64 } else { 100.0 },
         }
     }
@@ -223,6 +229,7 @@ impl Sampler {
             Some(detail) => {
                 let since = self.last_table.map(|l| now.duration_since(l).as_secs_f64()).unwrap_or(1.0);
                 self.last_table = Some(now);
+                self.table.want_swap = detail == Detail::Full && self.want_swap;
                 let (procs, counts) = self.table.sample(since, self.cpus.len(), detail);
                 let mut apps = apps::group(procs, &self.index);
                 for app in &mut apps {
@@ -344,6 +351,7 @@ pub fn spawn(
             let start = Instant::now();
             let mut n: u32 = 0;
             loop {
+                sampler.want_swap = WANT_SWAP.load(Ordering::Relaxed);
                 let snap = sampler.sample(Demand::from_u8(demand.load(Ordering::Relaxed)), background.load(Ordering::Relaxed));
                 if !sink(snap) {
                     return;
