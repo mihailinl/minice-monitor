@@ -34,6 +34,8 @@
   listed because it failed; `systemctl --user reset-failed` it after). Never Start/Stop a real service.
 - Stop: `tools/vplasma.sh stop monitor`.
 - Installer check: `sh tests/install-test.sh` (throw-away HOME; needs a release build).
+- Renderer: wgpu by default (tiny-skia without a GPU, `ICED_BACKEND=tiny-skia`, or `--no-default-features`).
+  Cost per renderer: `tools/renderer-bench.sh monitor tiny=BIN wgpu=BIN` (`FRAMES=1 REPS=3`; ~20 min).
 
 ## Open items (round 2, coordinator 2026-12-11)
 1. [~] Cost: focused ≤3 %, background ≤0.5 %. Baseline (tiny-skia): Overview focused ~19 %, bg 0.8–1.4 %.
@@ -42,6 +44,7 @@
    Overview 15.5 % focused / 0.76 % bg, Processes 2.2 / 0.86, History 5.2 / 0.50. With the kit fix simulated:
    Overview 5.4 / 0.56, History 1.9 / 0.40, Processes 2.1 / 1.1 (before the 4 s bg table). wgpu: 3.4 / 0.36 but
    96 MB RSS and washed-out alpha. Next: re-measure when the kit lands the Live/Group damage fix.
+   -> [x] Round 5: wgpu is the default now; focused 0.9-2.1 %, background 0.2-0.6 % (table below).
 2. [x] Single instance (D-Bus org.minice.Monitor, 67d4c9a): second launch raises the window and switches tab.
 3. [x] Stock dark Breeze check; End task button clipped at the top — align with search field.
 4. [x] Public README (screenshots) + install.sh / uninstall.sh (~/.local).
@@ -69,6 +72,27 @@
   xdg-toplevel-icon-v1: not cheap — winit 0.30.13 `set_window_icon` is a no-op on Wayland and raw-window-handle
   exposes no xdg_toplevel, so it needs a winit change; until then the dock icon comes from the installed .desktop.
 - Fixed on the way: `python3 -c "code"` was named after its code (several lines); now `python3` (`-m mod` = mod).
+
+## Round 5 (2026-12-11): renderer
+- [x] wgpu by default (c5ba85d), tiny-skia as the fallback, like Files. `tools/renderer-bench.sh` in the session
+  `monitor` (2560x1440 at 125 %, window 1180x740, 3 runs each, medians, load 3-16):
+
+  | tab | renderer | focused CPU | background CPU | RSS / PSS MiB | first frame | commits/s |
+  |---|---|---|---|---|---|---|
+  | Overview | tiny-skia | 5.8 % | 0.65 % | 35 / 26 | 71 ms | 13 |
+  | Overview | wgpu | 2.05 % | 0.35 % | 94 / 44 | 114 ms | 13 |
+  | Processes | tiny-skia | 2.4 % | 1.0 % | 44 / 34 | 86 ms | 1 |
+  | Processes | wgpu | 1.75 % | 0.55 % | 110 / 58 | 129 ms | 1.2 |
+  | History | tiny-skia | 2.8 % | 0.45 % | 32 / 23 | 50 ms | 9 |
+  | History | wgpu | 0.85 % | 0.2 % | 89 / 38 | 89 ms | 9 |
+
+  Stripped binary 15.9 MB (tiny-skia only) vs 21.9 MB. Same frame rate on both; wgpu takes a third to two thirds of
+  the CPU, +18-24 MiB PSS, +40 ms to the first frame. Processes' CPU is mostly reading /proc (same for both).
+- [x] Glass identical on both (compositor screenshots, Overview, same window position): body gap, header, cards,
+  bottom edge equal to the level; the selected tab pill differed (tiny-skia drew the shadow under the translucent
+  quad: 94 vs 64 grey). Fixed in glass's iced_tiny_skia (shadow only outside its quad): now 66 vs 64.
+- winit in glass also drops events for released outputs/keyboards/touch now (glass vendor/README.md); Monitor never
+  asks winit for a monitor.
 
 ## Notes
 - Kit requests filed in ~/dev/minice-glass/REQUESTS.md (damage cost, image tile, glass-watch wakeups, blur-before-resize).
