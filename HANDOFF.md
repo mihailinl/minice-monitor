@@ -30,6 +30,7 @@
 - Services actions only on an own transient unit (`systemd-run --user --unit=mmprobe-svc sh -c 'exit 3'`: it stays
   listed because it failed; `systemctl --user reset-failed` it after). Never Start/Stop a real service.
 - Stop: `tools/vplasma.sh stop monitor`.
+- Installer check: `sh tests/install-test.sh` (throw-away HOME; needs a release build).
 
 ## Open items (round 2, coordinator 2026-12-11)
 1. [~] Cost: focused ≤3 %, background ≤0.5 %. Baseline (tiny-skia): Overview focused ~19 %, bg 0.8–1.4 %.
