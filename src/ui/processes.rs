@@ -389,6 +389,7 @@ mod tests {
             mem: pid as u64,
             disk_bps: 0.0,
             gpu: 0.0,
+            ..Default::default()
         }
     }
 
@@ -403,6 +404,13 @@ mod tests {
             mem: 0,
             disk_bps: 0.0,
             gpu: 0.0,
+            read_bps: 0.0,
+            write_bps: 0.0,
+            swap: 0,
+            shared: 0,
+            vram: 0,
+            threads: 0,
+            cpu_ticks: 0,
             procs,
         }
     }

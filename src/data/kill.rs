@@ -210,6 +210,7 @@ mod tests {
             mem: 0,
             disk_bps: 0.0,
             gpu: 0.0,
+            ..Default::default()
         };
         let procs = [p(10, 1000), p(11, 0), p(12, 1000)];
         assert_eq!(own_targets(&procs, 1000), vec![Target { pid: 10, start: 7 }, Target { pid: 12, start: 7 }]);
@@ -254,6 +255,7 @@ mod tests {
             mem: 0,
             disk_bps: 0.0,
             gpu: 0.0,
+            ..Default::default()
         };
         assert_eq!(must_keep_running(&p(5, "kwin_wayland"), 99), Some("Desktop"));
         assert_eq!(must_keep_running(&p(99, "minice-monitor"), 99), Some("This window"));

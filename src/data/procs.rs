@@ -54,17 +54,23 @@ pub fn parse_stat_line(s: &str) -> Option<StatLine> {
     })
 }
 
-/// Private resident memory in pages: resident minus file-backed/shared.
-pub fn parse_statm_private(s: &str) -> Option<u64> {
+/// Resident memory in pages: (private, shared). Private is resident minus
+/// shared; shared is file-backed plus shmem pages (statm's third field).
+pub fn parse_statm(s: &str) -> Option<(u64, u64)> {
     let mut f = s.split_whitespace().skip(1);
     let resident: u64 = f.next()?.parse().ok()?;
     let shared: u64 = f.next()?.parse().ok()?;
-    Some(resident.saturating_sub(shared))
+    Some((resident.saturating_sub(shared), shared))
 }
 
-/// Bytes that reached or came from storage.
-pub fn parse_io(s: &str) -> Option<u64> {
-    Some(text::field_u64(s, "read_bytes")? + text::field_u64(s, "write_bytes")?)
+/// Bytes that came from and reached storage: (read, written).
+pub fn parse_io(s: &str) -> Option<(u64, u64)> {
+    Some((text::field_u64(s, "read_bytes")?, text::field_u64(s, "write_bytes")?))
+}
+
+/// `VmSwap` of `/proc/<pid>/status`, bytes.
+pub fn parse_status_swap(s: &str) -> Option<u64> {
+    text::field_u64(s, "VmSwap").map(|kb| kb * 1024)
 }
 
 /// One DRM client seen through a descriptor's fdinfo.
@@ -74,6 +80,22 @@ pub struct DrmClient {
     pub id: u64,
     /// Sum of all `drm-engine-*` busy time, ns.
     pub engine_ns: u64,
+    /// Video memory the client holds, bytes (`drm-resident-vram`, or the
+    /// older `drm-memory-vram`; Intel's `drm-resident-local0`).
+    pub vram: u64,
+}
+
+/// A fdinfo size: "410348 KiB", "4 MiB", "0".
+fn fdinfo_bytes(v: &str) -> Option<u64> {
+    let mut f = v.split_whitespace();
+    let n: u64 = f.next()?.parse().ok()?;
+    let mul = match f.next() {
+        Some("KiB") => 1 << 10,
+        Some("MiB") => 1 << 20,
+        Some("GiB") => 1 << 30,
+        _ => 1,
+    };
+    Some(n * mul)
 }
 
 pub fn parse_drm_fdinfo(s: &str) -> Option<DrmClient> {
@@ -83,6 +105,13 @@ pub fn parse_drm_fdinfo(s: &str) -> Option<DrmClient> {
     let id = text::field_u64(s, "drm-client-id")?;
     let pdev = s.lines().find_map(|l| l.strip_prefix("drm-pdev:")).map(|v| v.trim().to_string()).unwrap_or_default();
     let mut engine_ns = 0;
+    let mut vram = None;
+    for key in ["drm-resident-vram:", "drm-memory-vram:", "drm-resident-local0:"] {
+        if let Some(v) = s.lines().find_map(|l| l.strip_prefix(key)).and_then(fdinfo_bytes) {
+            vram = Some(v);
+            break;
+        }
+    }
     for line in s.lines() {
         if let Some(rest) = line.strip_prefix("drm-engine-")
             && let Some((name, v)) = rest.split_once(':')
@@ -93,7 +122,7 @@ pub fn parse_drm_fdinfo(s: &str) -> Option<DrmClient> {
             }
         }
     }
-    Some(DrmClient { pdev, id, engine_ns })
+    Some(DrmClient { pdev, id, engine_ns, vram: vram.unwrap_or(0) })
 }
 
 /// What does not change during a process's life (or rarely, and we do not care).
@@ -124,7 +153,7 @@ pub fn parse_cmdline(raw: &[u8]) -> Vec<String> {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Process {
     pub pid: u32,
     pub ppid: u32,
@@ -137,9 +166,23 @@ pub struct Process {
     pub cpu: f32,
     /// Private resident bytes.
     pub mem: u64,
+    /// Read plus written, bytes per second.
     pub disk_bps: f32,
+    pub read_bps: f32,
+    pub write_bps: f32,
     /// Share of one GPU's engine time, 0–1.
     pub gpu: f32,
+    pub threads: u32,
+    pub nice: i32,
+    /// utime + stime, in clock ticks.
+    pub cpu_ticks: u64,
+    /// Resident shared bytes: mapped files and shared memory.
+    pub shared: u64,
+    /// Swapped-out bytes (`VmSwap`). Read only while someone looks at it
+    /// ([`Table::want_swap`]); 0 otherwise.
+    pub swap: u64,
+    /// Video memory, bytes (DRM fdinfo), on full reads only.
+    pub vram: u64,
 }
 
 /// What the table keeps per process between ticks. The `/proc` files read
@@ -152,9 +195,13 @@ struct Entry {
     stat: Option<File>,
     statm: Option<File>,
     io: Option<File>,
+    /// Opened the first time swap is wanted.
+    status: Option<File>,
     cpu_ticks: u64,
-    io_bytes: Option<u64>,
+    io_bytes: Option<(u64, u64)>,
     gpu_ns: Option<u64>,
+    vram: u64,
+    swap: u64,
     fixed: Arc<Fixed>,
     drm_fds: Vec<u32>,
     /// Tick of the next descriptor rescan for DRM devices.
@@ -185,7 +232,14 @@ pub struct Table {
     clk_tck: f64,
     buf: Vec<u8>,
     sbuf: String,
+    /// Read each process's swap (`/proc/<pid>/status`, the costliest file):
+    /// only while the Swap column is on screen.
+    pub want_swap: bool,
 }
+
+/// Swap moves slowly: each process's status is read every this many ticks
+/// (staggered by pid).
+pub const SWAP_EVERY: u64 = 3;
 
 /// Kernel threads are not shown; their stat is re-checked this rarely, just to
 /// notice a pid that was freed and reused by a user process.
@@ -242,6 +296,7 @@ impl Table {
             clk_tck: if clk > 0 { clk as f64 } else { 100.0 },
             buf: Vec::with_capacity(4096),
             sbuf: String::new(),
+            want_swap: false,
         }
     }
 
@@ -307,9 +362,12 @@ impl Table {
                     stat: stat_file,
                     statm: open(&dir.join("statm")),
                     io: open(&dir.join("io")),
+                    status: None,
                     cpu_ticks: st.cpu_ticks,
                     io_bytes: None,
                     gpu_ns: None,
+                    vram: 0,
+                    swap: 0,
                     fixed: Arc::new(read_fixed(&dir, &mut self.sbuf)),
                     drm_fds: Vec::new(),
                     next_fd_scan: self.tick,
@@ -317,8 +375,18 @@ impl Table {
                 },
             };
             let fresh = entry.age == 0;
-            let mem = entry.statm.as_ref().and_then(|f| reread(f, &mut self.buf)).and_then(parse_statm_private).unwrap_or(st.rss_pages)
-                * self.page;
+            let (private, shared) =
+                entry.statm.as_ref().and_then(|f| reread(f, &mut self.buf)).and_then(parse_statm).unwrap_or((st.rss_pages, 0));
+            let (mem, shared) = (private * self.page, shared * self.page);
+            if self.want_swap && (fresh || (pid as u64 + self.tick).is_multiple_of(SWAP_EVERY) || entry.status.is_none()) {
+                if entry.status.is_none() {
+                    entry.status = open(&dir.join("status"));
+                }
+                entry.swap = entry.status.as_ref().and_then(|f| reread(f, &mut self.buf)).and_then(parse_status_swap).unwrap_or(0);
+            } else if !self.want_swap {
+                entry.status = None;
+                entry.swap = 0;
+            }
             let full = detail == Detail::Full;
             let io = if full { entry.io.as_ref().and_then(|f| reread(f, &mut self.buf)).and_then(parse_io) } else { None };
             if full && entry.io.is_some() && io.is_none() {
@@ -334,7 +402,7 @@ impl Table {
                 } + (pid as u64 % FD_RESCAN_TICKS);
                 entry.next_fd_scan = self.tick + wait;
             }
-            let gpu_ns = if full { read_gpu(&dir, &entry.drm_fds, &mut self.buf) } else { None };
+            let (gpu_ns, vram) = if full { read_gpu(&dir, &entry.drm_fds, &mut self.buf) } else { (None, entry.vram) };
             let cpu = if !fresh {
                 st.cpu_ticks.saturating_sub(entry.cpu_ticks) as f64 * cpu_scale
             } else if first {
@@ -347,11 +415,13 @@ impl Table {
                 (Some(n), Some(b)) if !fresh => n.saturating_sub(b) as f64 * per_sec,
                 _ => 0.0,
             };
-            let disk_bps = rate(io, entry.io_bytes) as f32;
+            let read_bps = rate(io.map(|i| i.0), entry.io_bytes.map(|i| i.0)) as f32;
+            let write_bps = rate(io.map(|i| i.1), entry.io_bytes.map(|i| i.1)) as f32;
             let gpu = (rate(gpu_ns, entry.gpu_ns) / 1e9).min(1.0) as f32;
             entry.cpu_ticks = st.cpu_ticks;
             entry.io_bytes = io;
             entry.gpu_ns = gpu_ns;
+            entry.vram = vram;
             entry.age += 1;
             out.push(Process {
                 pid,
@@ -362,8 +432,16 @@ impl Table {
                 fixed: entry.fixed.clone(),
                 cpu: (cpu as f32).clamp(0.0, 1.0),
                 mem,
-                disk_bps,
+                disk_bps: read_bps + write_bps,
+                read_bps,
+                write_bps,
                 gpu,
+                threads: st.threads,
+                nice: st.nice,
+                cpu_ticks: st.cpu_ticks,
+                shared,
+                swap: entry.swap,
+                vram,
             });
             next.insert(pid, entry);
         }
@@ -380,9 +458,12 @@ impl Entry {
             stat,
             statm: None,
             io: None,
+            status: None,
             cpu_ticks: 0,
             io_bytes: None,
             gpu_ns: None,
+            vram: 0,
+            swap: 0,
             fixed: Arc::default(),
             drm_fds: Vec::new(),
             next_fd_scan: u64::MAX,
@@ -403,9 +484,11 @@ fn raise_fd_limit() {
     }
 }
 
-fn read_gpu(dir: &Path, fds: &[u32], buf: &mut Vec<u8>) -> Option<u64> {
+/// GPU engine time (ns) and video memory (bytes) of the process's DRM
+/// clients, each client counted once however many descriptors share it.
+fn read_gpu(dir: &Path, fds: &[u32], buf: &mut Vec<u8>) -> (Option<u64>, u64) {
     if fds.is_empty() {
-        return None;
+        return (None, 0);
     }
     let mut clients: Vec<DrmClient> = Vec::new();
     for fd in fds {
@@ -417,9 +500,9 @@ fn read_gpu(dir: &Path, fds: &[u32], buf: &mut Vec<u8>) -> Option<u64> {
         }
     }
     if clients.is_empty() {
-        return None;
+        return (None, 0);
     }
-    Some(clients.iter().map(|c| c.engine_ns).sum())
+    (Some(clients.iter().map(|c| c.engine_ns).sum()), clients.iter().map(|c| c.vram).sum())
 }
 
 fn read_fixed(dir: &Path, buf: &mut String) -> Fixed {
@@ -465,8 +548,10 @@ mod tests {
 
     #[test]
     fn statm_io_cgroup_cmdline() {
-        assert_eq!(parse_statm_private("5000 1200 300 10 0 900 0\n"), Some(900));
-        assert_eq!(parse_io("rchar: 9\nwchar: 9\nread_bytes: 4096\nwrite_bytes: 8192\ncancelled_write_bytes: 0\n"), Some(12288));
+        assert_eq!(parse_statm("5000 1200 300 10 0 900 0\n"), Some((900, 300)));
+        assert_eq!(parse_io("rchar: 9\nwchar: 9\nread_bytes: 4096\nwrite_bytes: 8192\ncancelled_write_bytes: 0\n"), Some((4096, 8192)));
+        assert_eq!(parse_status_swap("Name:\tx\nVmRSS:\t 100 kB\nVmSwap:\t    2048 kB\n"), Some(2 << 20));
+        assert_eq!(parse_status_swap("Name:\tkthreadd\n"), None, "kernel threads have no VmSwap");
         assert_eq!(parse_cgroup("0::/user.slice/app.slice/app-x.scope\n"), "/user.slice/app.slice/app-x.scope");
         assert_eq!(parse_cmdline(b"/usr/bin/cargo\0build\0--release\0"), vec!["/usr/bin/cargo", "build", "--release"]);
         // A rewritten title is one string padded with NULs.
@@ -480,9 +565,13 @@ mod tests {
     #[test]
     fn drm_fdinfo_sums_engines_skips_capacity() {
         let s = "pos:\t0\nflags:\t02100002\ndrm-driver:\tamdgpu\ndrm-client-id:\t7904\ndrm-pdev:\t0000:03:00.0\n\
-drm-resident-vram:\t2 MiB\ndrm-engine-gfx:\t1000 ns\ndrm-engine-compute:\t500 ns\ndrm-engine-capacity-gfx:\t2\n";
+drm-resident-vram:\t2 MiB\ndrm-memory-vram:\t9 KiB\ndrm-engine-gfx:\t1000 ns\ndrm-engine-compute:\t500 ns\ndrm-engine-capacity-gfx:\t2\n";
         let c = parse_drm_fdinfo(s).unwrap();
-        assert_eq!(c, DrmClient { pdev: "0000:03:00.0".into(), id: 7904, engine_ns: 1500 });
+        assert_eq!(c, DrmClient { pdev: "0000:03:00.0".into(), id: 7904, engine_ns: 1500, vram: 2 << 20 }, "resident-vram first");
+        let old = "drm-driver:\tamdgpu\ndrm-client-id:\t1\ndrm-memory-vram:\t410348 KiB\n";
+        assert_eq!(parse_drm_fdinfo(old).unwrap().vram, 410348 << 10, "older kernels: memory-vram");
+        let intel = "drm-driver:\txe\ndrm-client-id:\t1\ndrm-resident-local0:\t0\n";
+        assert_eq!(parse_drm_fdinfo(intel).unwrap().vram, 0);
         assert_eq!(parse_drm_fdinfo("pos:\t0\nflags:\t0\n"), None);
     }
 
@@ -511,6 +600,8 @@ drm-resident-vram:\t2 MiB\ndrm-engine-gfx:\t1000 ns\ndrm-engine-compute:\t500 ns
         let (p, _) = table.sample(1.0, 4, Detail::Full);
         assert!((p[0].cpu - 0.5).abs() < 1e-4, "cpu {}", p[0].cpu);
         assert_eq!(p[0].disk_bps, 2000.0);
+        assert_eq!((p[0].read_bps, p[0].write_bps), (1000.0, 1000.0));
+        assert_eq!((p[0].threads, p[0].cpu_ticks, p[0].shared), (3, ticks, 10 * table.page));
         // A light tick skips disk counters; the next full tick has no rate yet.
         let (p, _) = table.sample(1.0, 4, Detail::Light);
         assert_eq!(p[0].disk_bps, 0.0);
@@ -523,5 +614,25 @@ drm-resident-vram:\t2 MiB\ndrm-engine-gfx:\t1000 ns\ndrm-engine-compute:\t500 ns
         assert_eq!(p[0].comm, "other");
         assert!(p[0].cpu < 0.01);
         assert_eq!(p[0].disk_bps, 0.0);
+    }
+
+    #[test]
+    fn swap_is_read_only_while_wanted() {
+        let t = Tree::new("procs-swap");
+        t.file("proc/10/stat", &stat(10, "app", 1, 0, 100, 500))
+            .file("proc/10/statm", "100 50 10 0 0 0 0\n")
+            .file("proc/10/status", "Name:\tapp\nVmSwap:\t  4096 kB\n");
+        let mut table = Table::new(t.root());
+        let (p, _) = table.sample(1.0, 4, Detail::Full);
+        assert_eq!(p[0].swap, 0, "the Swap column is off: status is not read");
+        table.want_swap = true;
+        let (p, _) = table.sample(1.0, 4, Detail::Full);
+        assert_eq!(p[0].swap, 4 << 20, "read at once when it is switched on");
+        // Later reads are staggered, but a change shows within SWAP_EVERY ticks.
+        t.file("proc/10/status", "Name:\tapp\nVmSwap:\t  8 kB\n");
+        let seen: Vec<u64> = (0..SWAP_EVERY).map(|_| table.sample(1.0, 4, Detail::Full).0[0].swap).collect();
+        assert!(seen.contains(&8192), "{seen:?}");
+        table.want_swap = false;
+        assert_eq!(table.sample(1.0, 4, Detail::Full).0[0].swap, 0);
     }
 }

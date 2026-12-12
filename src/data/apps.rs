@@ -40,6 +40,14 @@ pub struct App {
     pub mem: u64,
     pub disk_bps: f32,
     pub gpu: f32,
+    /// Sums over the app's processes (see [`Process`]).
+    pub read_bps: f32,
+    pub write_bps: f32,
+    pub swap: u64,
+    pub shared: u64,
+    pub vram: u64,
+    pub threads: u32,
+    pub cpu_ticks: u64,
 }
 
 const SHELLS: &[&str] = &["bash", "zsh", "fish", "sh", "dash", "nu", "tcsh", "ksh", "elvish", "xonsh"];
@@ -276,6 +284,13 @@ pub fn group(procs: Vec<Process>, index: &Index) -> Vec<App> {
                 mem: procs.iter().map(|p| p.mem).sum(),
                 disk_bps: procs.iter().map(|p| p.disk_bps).sum(),
                 gpu: procs.iter().map(|p| p.gpu).sum::<f32>().min(1.0),
+                read_bps: procs.iter().map(|p| p.read_bps).sum(),
+                write_bps: procs.iter().map(|p| p.write_bps).sum(),
+                swap: procs.iter().map(|p| p.swap).sum(),
+                shared: procs.iter().map(|p| p.shared).sum(),
+                vram: procs.iter().map(|p| p.vram).sum(),
+                threads: procs.iter().map(|p| p.threads).sum(),
+                cpu_ticks: procs.iter().map(|p| p.cpu_ticks).sum(),
                 key,
                 name,
                 icon,
@@ -420,6 +435,7 @@ mod tests {
             mem: 1000,
             disk_bps: 0.0,
             gpu: 0.0,
+            ..Default::default()
         }
     }
 
@@ -450,6 +466,17 @@ mod tests {
         assert_eq!(unit_of("/user.slice/user-1000.slice/user@1000.service/init.scope"), None);
         assert_eq!(unit_of("/user.slice/user-1000.slice/user@1000.service"), None);
         assert_eq!(unit_of("/"), None);
+    }
+
+    #[test]
+    fn app_sums_swap_and_the_other_columns() {
+        let scope = format!("{APP}/app-steam-5.scope");
+        let mk = |pid, ppid, swap: u64, threads| Process { swap, threads, shared: 10, vram: 1, read_bps: 1.0, write_bps: 2.0, cpu_ticks: 5, ..p(pid, ppid, "steam", &scope, 0.0) };
+        let apps = group(vec![mk(10, 1, 4 << 20, 3), mk(11, 10, 1 << 20, 2), mk(12, 10, 0, 1)], &index());
+        let a = &apps[0];
+        assert_eq!(a.swap, 5 << 20, "an app's swap is the sum of its processes'");
+        assert_eq!((a.threads, a.shared, a.vram, a.cpu_ticks), (6, 30, 3, 15));
+        assert_eq!((a.read_bps, a.write_bps), (3.0, 6.0));
     }
 
     #[test]
