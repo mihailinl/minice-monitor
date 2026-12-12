@@ -28,14 +28,14 @@ fn main() {
             _ => None,
         };
         if a == "--help" || a == "-h" {
-            println!("minice-monitor [--tab overview|processes|history] [--bench SECONDS [all|top|none]]");
+            println!("minice-monitor [--tab overview|processes|history|services] [--bench SECONDS [all|top|none]]");
             return;
         }
         if let Some(v) = value {
             match ui::Tab::parse(&v) {
                 Some(t) => tab = Some(t),
                 None => {
-                    eprintln!("minice-monitor: unknown tab '{v}' (overview, processes, history)");
+                    eprintln!("minice-monitor: unknown tab '{v}' (overview, processes, history, services)");
                     std::process::exit(2);
                 }
             }

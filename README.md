@@ -15,7 +15,13 @@ colours follow your desktop's colour scheme and accent as they change.
 - **Processes**: apps rather than loose processes ("Brave (30)"). Each app opens into its
   process tree. You can sort by any column and search by name or PID. **End task** asks
   first. If the app is still running three seconds later, it offers **Force quit**.
-- **History**: CPU, memory and network over the last 1, 5 or 30 minutes.
+  Right-click a row (or a top process on Overview) for more: open the program's folder,
+  Properties (path, command line, user, start time, CPU time, memory, threads, open files,
+  environment), suspend and resume, priority, copy the name, PID or command line.
+- **History**: CPU, memory, network and disk over the last 1, 5 or 30 minutes.
+- **Services**: your user's systemd services (`systemctl --user`): what runs, what starts
+  at login, how much memory each uses. Right-click to start, stop, restart, or switch
+  starting at login.
 
 | Processes | History |
 |---|---|
@@ -52,15 +58,20 @@ state file that holds today's network totals. To build without installing, run
 
 ```sh
 minice-monitor                  # Overview
-minice-monitor --tab processes  # overview, processes or history
+minice-monitor --tab processes  # overview, processes, history or services
 ```
 
 Only one window runs at a time. Starting it again brings the existing window forward and
 switches it to the tab you asked for. Keys: <kbd>Delete</kbd> ends the selected app (it
-asks first); <kbd>Esc</kbd> closes the dialog.
+asks first); <kbd>Alt</kbd>+<kbd>Enter</kbd> shows its properties; <kbd>Esc</kbd> closes a
+menu or dialog.
 
-End task is offered only for your own processes. A system service shows its numbers, but
-the monitor cannot stop it.
+End task, suspend and priority are offered only for your own processes, and priority only
+as far as works without administrator rights (lowering it always does; raising it back
+usually does not). The compositor, the shell and the monitor itself are never suspended:
+nobody could resume them. A system service shows its numbers, but the monitor cannot stop
+it; the Services tab lists only your user's services, and never stops the session bus or
+the compositor.
 
 ## How light it is
 
@@ -76,13 +87,13 @@ prints the cost of sampling.
 
 | Path | What |
 |---|---|
-| `src/data/` | Reading the system, with no UI: `cpu`, `mem`, `gpu`, `net`, `procs`, `apps` (grouping, process trees), `desktop` (names, icons), `kill` (End task), `sampler`. Every reader takes a `Root`, so tests run on fixture trees. |
+| `src/data/` | Reading the system, with no UI: `cpu`, `mem`, `gpu`, `net`, `procs`, `apps` (grouping, process trees), `desktop` (names, icons), `kill` (End task, suspend), `priority`, `details` (Properties), `reveal` (open the folder), `disk`, `services` (systemd user services), `sampler`. Every reader takes a `Root`, so tests run on fixture trees. |
 | `src/history.rs`, `src/format.rs` | 30 minutes of samples; how numbers read. |
 | `src/single.rs` | One window per session (D-Bus name `org.minice.Monitor`). |
-| `src/ui/` | The window: `overview`, `processes`, `history`, gliding `chart`, `bars`, `card`, `activate` (raising the window). |
+| `src/ui/` | The window: `overview`, `processes`, `history`, `services`, `menu` (right-click menus), `dialog` (End task, Properties, Stop), gliding `chart`, `bars`, `card`, `activate` (raising the window). |
 
-`cargo test` runs the unit tests. The End task tests signal only `sleep` processes the
-tests start themselves.
+`cargo test` runs the unit tests. The End task, suspend and priority tests touch only
+`sleep` processes the tests start themselves; no test changes a service.
 
 ## Licence
 
