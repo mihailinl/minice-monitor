@@ -18,6 +18,16 @@ colours follow your desktop's colour scheme and accent as they change.
   Right-click a row (or a top process on Overview) for more: open the program's folder,
   Properties (path, command line, user, start time, CPU time, memory, threads, open files,
   environment), suspend and resume, priority, copy the name, PID or command line.
+  Right-click the column titles to pick columns: swap, shared memory, GPU memory, CPU
+  time, disk read and write, threads, priority, state, user, start time, command line and
+  app scope (the choice is kept in `~/.config/minice-monitor/settings.conf`). Hold
+  **Ctrl** to pause the list, so a row stays put while you aim at it.
+- **Memory & swap** (right-click an app): keep an app in RAM (never swapped out),
+  protect some of its memory, or push it out to swap now; for this run or for every
+  launch. It uses the cgroup limits of the app's own systemd scope (`MemorySwapMax`,
+  `MemoryLow`), so no root is needed; for every launch Monitor writes a drop-in
+  (`~/.config/systemd/user/app-<id>-.scope.d/50-minice-monitor.conf`) and touches no
+  drop-in it did not write. It also shows the system's swap devices and `vm.swappiness`.
 - **History**: CPU, memory, network and disk over the last 1, 5 or 30 minutes.
 - **Services**: your user's systemd services (`systemctl --user`): what runs, what starts
   at login, how much memory each uses. Right-click to start, stop, restart, or switch
@@ -89,10 +99,10 @@ prints the cost of sampling.
 
 | Path | What |
 |---|---|
-| `src/data/` | Reading the system, with no UI: `cpu`, `mem`, `gpu`, `net`, `procs`, `apps` (grouping, process trees), `desktop` (names, icons), `kill` (End task, suspend), `priority`, `details` (Properties), `reveal` (open the folder), `disk`, `services` (systemd user services), `sampler`. Every reader takes a `Root`, so tests run on fixture trees. |
+| `src/data/` | Reading the system, with no UI: `cpu`, `mem`, `gpu`, `net`, `procs`, `apps` (grouping, process trees), `desktop` (names, icons), `kill` (End task, suspend), `priority`, `details` (Properties), `reveal` (open the folder), `disk`, `services` (systemd user services), `swapctl` (memory and swap per app), `sampler`. Every reader takes a `Root`, so tests run on fixture trees. |
 | `src/history.rs`, `src/format.rs` | 30 minutes of samples; how numbers read. |
 | `src/single.rs` | One window per session (D-Bus name `org.minice.Monitor`). |
-| `src/ui/` | The window: `overview`, `processes`, `history`, `services`, `menu` (right-click menus), `dialog` (End task, Properties, Stop), gliding `chart`, `bars`, `card`, `activate` (raising the window). |
+| `src/ui/` | The window: `overview`, `processes`, `history`, `services`, `columns` (the table's columns and picker), `freeze` (Ctrl pause), `menu` (right-click menus), `dialog` (End task, Properties, Stop), `swap` (Memory & swap), gliding `chart`, `bars`, `card`, `activate` (raising the window). |
 
 `cargo test` runs the unit tests. The End task, suspend and priority tests touch only
 `sleep` processes the tests start themselves; no test changes a service.
