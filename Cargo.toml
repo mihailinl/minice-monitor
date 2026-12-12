@@ -25,8 +25,11 @@ strip = true
 
 # minice-glass needs these patches in the app's own manifest (see its vendor/README.md):
 # softbuffer keeps the alpha channel (translucent window), iced_tiny_skia draws like wgpu, iced_wgpu picks a
-# surface with an 8-bit alpha (for when this app turns on iced's wgpu feature).
+# surface with an 8-bit alpha (for when this app turns on iced's wgpu feature), winit and smithay-clipboard survive
+# a pointer going and coming back (a mouse unplugged; minice-files tools/pointer-churn.sh).
 [patch.crates-io]
 softbuffer = { path = "../minice-glass/vendor/softbuffer" }
 iced_tiny_skia = { path = "../minice-glass/vendor/iced_tiny_skia" }
 iced_wgpu = { path = "../minice-glass/vendor/iced_wgpu" }
+winit = { path = "../minice-glass/vendor/winit" }
+smithay-clipboard = { path = "../minice-glass/vendor/smithay-clipboard" }
