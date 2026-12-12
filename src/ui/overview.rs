@@ -247,7 +247,7 @@ fn top_processes<'a>(m: &'a Monitor, t: &Tokens) -> Element<'a, Msg> {
         .spacing(10)
         .align_y(Alignment::Center);
         let cell = |e: Element<'a, Msg>, p: u16| container(e).width(Length::FillPortion(p)).height(34).center_y(34);
-        table = table.push(row![
+        let line = row![
             cell(name.into(), 58).padding(Padding { right: 8.0, ..Padding::ZERO }).clip(true),
             cell(text(format::pct_fine(a.cpu)).size(LABEL).color(t.ink).into(), 20)
                 .align_x(iced::alignment::Horizontal::Right)
@@ -255,7 +255,9 @@ fn top_processes<'a>(m: &'a Monitor, t: &Tokens) -> Element<'a, Msg> {
             cell(text(format::mem(a.mem)).size(LABEL).color(t.muted).into(), 22)
                 .align_x(iced::alignment::Horizontal::Right)
                 .padding([0, 8]),
-        ]);
+        ];
+        // The same menu as a row of the Processes table.
+        table = table.push(iced::widget::mouse_area(line).on_right_press(Msg::RowMenu(super::Pick::App(a.key.clone()))));
     }
     parts::card(t, column![head, Space::new().height(6), table], Padding { top: 14.0, right: 10.0, bottom: 10.0, left: 18.0 })
 }

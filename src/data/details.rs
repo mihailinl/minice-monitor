@@ -80,11 +80,8 @@ pub fn read(root: &Root, t: Target, clk_tck: f64) -> Option<Details> {
         None => p,
     });
     let status = text::read(&dir.join("status")).unwrap_or_default();
-    let uid = status
-        .lines()
-        .find_map(|l| l.strip_prefix("Uid:"))
-        .and_then(|v| v.split_whitespace().next()?.parse().ok())
-        .unwrap_or(u32::MAX);
+    let uid =
+        status.lines().find_map(|l| l.strip_prefix("Uid:")).and_then(|v| v.split_whitespace().next()?.parse().ok()).unwrap_or(u32::MAX);
     let started = boot_time(root).map(|b| b + (st.start as f64 / clk_tck) as u64);
     Some(Details {
         target: t,
@@ -146,7 +143,10 @@ mod tests {
         let t = Tree::new("details");
         t.file("proc/stat", "cpu 0 0 0 0\nbtime 1700000000\n")
             .file("proc/42/stat", "42 (app) T 1 42 42 0 -1 0 10 0 0 0 250 50 0 0 30 10 7 0 1000 1000 250 0 0 0\n")
-            .file("proc/42/status", "Name:\tapp\nUid:\t1000\t1000\t1000\t1000\nRssAnon:\t   2048 kB\nRssFile:\t  1024 kB\nRssShmem:\t 0 kB\nVmSwap:\t 4 kB\n")
+            .file(
+                "proc/42/status",
+                "Name:\tapp\nUid:\t1000\t1000\t1000\t1000\nRssAnon:\t   2048 kB\nRssFile:\t  1024 kB\nRssShmem:\t 0 kB\nVmSwap:\t 4 kB\n",
+            )
             .file("proc/42/cmdline", "app\0--x\0")
             .file("proc/42/cgroup", "0::/user.slice/app.slice/app-a.scope\n")
             .file("proc/42/environ", "HOME=/home/u\0LANG=C\0");

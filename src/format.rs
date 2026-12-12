@@ -68,6 +68,54 @@ pub fn uptime(secs: u64) -> String {
     }
 }
 
+/// CPU time: "4.2 s", "12 m 3 s", "2 h 5 m".
+pub fn cpu_time(secs: f64) -> String {
+    let whole = secs as u64;
+    if secs < 60.0 {
+        format!("{secs:.1} s")
+    } else if whole < 3600 {
+        format!("{} m {} s", whole / 60, whole % 60)
+    } else {
+        format!("{} h {} m", whole / 3600, whole / 60 % 60)
+    }
+}
+
+/// When something started: "09:12" today, else "Dec 9, 09:12", with how long
+/// ago: "09:12 · 3 h 4 m ago". `now` and `at` are seconds since the epoch.
+pub fn started(at: u64, now: u64) -> String {
+    let (day_at, clock) = local(at);
+    let (day_now, _) = local(now);
+    let when = if day_at == day_now { clock } else { format!("{}, {clock}", day_label(at)) };
+    let ago = now.saturating_sub(at);
+    if ago < 60 { format!("{when} · just now") } else { format!("{when} · {} ago", uptime(ago)) }
+}
+
+/// (day of the epoch in local time, "HH:MM").
+fn local(t: u64) -> ((i32, i32), String) {
+    // SAFETY: localtime_r writes into a local struct.
+    unsafe {
+        let tt = t as libc::time_t;
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&tt, &mut tm).is_null() {
+            return ((0, 0), String::new());
+        }
+        ((tm.tm_year, tm.tm_yday), format!("{:02}:{:02}", tm.tm_hour, tm.tm_min))
+    }
+}
+
+fn day_label(t: u64) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    // SAFETY: as in `local`.
+    unsafe {
+        let tt = t as libc::time_t;
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&tt, &mut tm).is_null() {
+            return String::new();
+        }
+        format!("{} {}", MONTHS[tm.tm_mon.clamp(0, 11) as usize], tm.tm_mday)
+    }
+}
+
 /// "5,184"
 pub fn count(n: u64) -> String {
     let s = n.to_string();
@@ -142,6 +190,18 @@ mod tests {
         assert_eq!(count(412), "412");
         assert_eq!(count(1234567), "1,234,567");
         assert_eq!(load([8.94, 4.9, 4.1]), "8.9 · 4.9 · 4.1");
+        assert_eq!(cpu_time(4.24), "4.2 s");
+        assert_eq!(cpu_time(723.0), "12 m 3 s");
+        assert_eq!(cpu_time(7500.0), "2 h 5 m");
+    }
+
+    #[test]
+    fn start_times() {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let (_, clock) = local(now);
+        assert_eq!(started(now, now), format!("{clock} · just now"));
+        let old = started(now - 40 * 86400, now);
+        assert!(old.contains(", ") && old.ends_with("40 d 0 h ago"), "{old}");
     }
 
     #[test]

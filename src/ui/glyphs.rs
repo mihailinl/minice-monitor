@@ -12,3 +12,5 @@ pub const CHEVRON_DOWN: &str = "M6 9.5l6 6 6-6";
 pub const SORT_DOWN: &str = "M6 9.5l6 6 6-6";
 pub const SORT_UP: &str = "M6 14.5l6-6 6 6";
 pub const SEARCH: &str = "M11 4a7 7 0 1 1 0 14a7 7 0 1 1 0-14zM20.5 20.5L16 16";
+/// Priority: three rising bars.
+pub const PRIORITY: &str = "M6 18.5v-4M12 18.5v-8M18 18.5V5.5";

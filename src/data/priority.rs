@@ -16,6 +16,19 @@ use super::{Root, text};
 pub const LEVELS: [(&str, i32); 6] =
     [("High", -10), ("Above normal", -5), ("Normal", 0), ("Below normal", 5), ("Low", 10), ("Very low", 19)];
 
+/// The level a nice value belongs to (index into [`LEVELS`]): the nearest
+/// one, so a session that runs everything at -4 reads "Above normal".
+pub fn level_of(nice: i32) -> usize {
+    match nice {
+        ..=-8 => 0,
+        -7..=-3 => 1,
+        -2..=2 => 2,
+        3..=7 => 3,
+        8..=14 => 4,
+        _ => 5,
+    }
+}
+
 /// The lowest nice this process may set without help: anything for root,
 /// else what `RLIMIT_NICE` allows (`20 - limit`, so 20 = only raising).
 pub fn floor() -> i32 {
@@ -85,6 +98,11 @@ mod tests {
         assert!(!allowed(-5, 0, floor));
         assert!(allowed(-5, 0, floor_from_rlimit(25)), "RLIMIT_NICE 25 allows nice -5");
         assert_eq!(floor_from_rlimit(libc::RLIM_INFINITY), -20);
+        assert_eq!(LEVELS[level_of(-4)].0, "Above normal");
+        assert_eq!(LEVELS[level_of(0)].0, "Normal");
+        assert_eq!(LEVELS[level_of(19)].0, "Very low");
+        assert_eq!(LEVELS[level_of(-20)].0, "High");
+        assert!(LEVELS.iter().enumerate().all(|(i, (_, n))| level_of(*n) == i), "each level maps to itself");
     }
 
     /// Only on a `sleep` this test starts itself.

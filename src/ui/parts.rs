@@ -200,6 +200,15 @@ pub fn bar<'a>(track: Color, height: f32, radius: f32, segments: &[(f32, Color)]
         .into()
 }
 
+/// A thin scroll thumb, white 18 %, on no rail.
+pub fn scroll_style(th: &iced::Theme, st: iced::widget::scrollable::Status) -> iced::widget::scrollable::Style {
+    let mut s = iced::widget::scrollable::default(th, st);
+    s.vertical_rail.background = None;
+    s.vertical_rail.scroller.background = Color { a: 0.18, ..Color::WHITE }.into();
+    s.vertical_rail.border = Border::default();
+    s
+}
+
 pub fn mono() -> Font {
     fonts::MONO
 }

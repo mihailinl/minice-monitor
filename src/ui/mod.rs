@@ -4,8 +4,10 @@ mod activate;
 mod bars;
 mod card;
 mod chart;
+mod dialog;
 mod glyphs;
 mod history;
+mod menu;
 mod overview;
 mod parts;
 mod processes;
@@ -16,7 +18,7 @@ use crate::data::sampler::{self, BACKGROUND, DEMAND, Demand, Snapshot};
 use crate::data::{Root, desktop::Index};
 use crate::history::{History, Range};
 use iced::widget::{column, container, stack};
-use iced::{Color, Element, Event, Length, Size, Subscription, Task, window};
+use iced::{Color, Element, Event, Length, Point, Size, Subscription, Task, window};
 use minice_glass::motion::{self, Tween};
 use minice_glass::{Glass, WinAction, frame, titlebar};
 use std::collections::HashSet;
@@ -119,6 +121,8 @@ pub struct Ending {
     pub targets: Vec<Target>,
     pub phase: Phase,
     pub opened: Instant,
+    /// Force quit straight away (from the menu), not End task first.
+    pub force: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -150,6 +154,14 @@ pub enum Msg {
     Poll(Instant),
     /// A later launch asked this window to show itself (and a tab).
     Show(crate::single::Show),
+    /// Right click on a row: select it and open its menu at the pointer.
+    RowMenu(Pick),
+    MenuAct(menu::Act),
+    /// The pointer rests on a line of the menu: open this submenu (or none).
+    SubMenu(Option<menu::Sub>),
+    CloseMenu,
+    ToggleEnv,
+    CloseProps,
 }
 
 pub struct Monitor {
@@ -175,6 +187,10 @@ pub struct Monitor {
     pub(crate) expanded: HashSet<Key>,
     pub(crate) collapsed: HashSet<Target>,
     pub(crate) ending: Option<Ending>,
+    menu: Option<menu::RowMenu>,
+    props: Option<dialog::Props>,
+    /// The pointer in window coordinates (where a menu opens).
+    cursor: Point,
     now: Instant,
 }
 
@@ -206,6 +222,9 @@ impl Monitor {
             expanded: HashSet::new(),
             collapsed: HashSet::new(),
             ending: None,
+            menu: None,
+            props: None,
+            cursor: Point::ORIGIN,
             now,
         };
         (m, window::oldest().map(Msg::Id))
@@ -300,25 +319,18 @@ impl Monitor {
 
     /// What End task would end for the current selection: (name, icon, targets).
     pub(crate) fn end_targets(&self) -> Option<(String, Option<Arc<std::path::Path>>, Vec<Target>)> {
-        let sel = self.selected.as_ref()?;
-        let app = self.apps.iter().find(|a| &a.key == sel.key())?;
+        self.targets_for(self.selected.as_ref()?)
+    }
+
+    /// What ending `pick` would end, of ours: the app's processes, or the
+    /// process and everything below it. `None` when there is nothing of ours.
+    pub(crate) fn targets_for(&self, pick: &Pick) -> Option<(String, Option<Arc<std::path::Path>>, Vec<Target>)> {
+        let app = self.apps.iter().find(|a| &a.key == pick.key())?;
         let me = kill::my_uid();
-        let out = match sel {
+        let out = match pick {
             Pick::App(_) => Some((app.name.clone(), app.icon_path.clone(), kill::own_targets(&app.procs, me))),
             Pick::Proc(_, t) => {
-                // The process and everything below it in the app's tree.
-                let mut set = vec![*t];
-                let mut i = 0;
-                while i < set.len() {
-                    let parent = set[i].pid;
-                    for p in &app.procs {
-                        let c = Target { pid: p.pid, start: p.start };
-                        if p.ppid == parent && !set.contains(&c) {
-                            set.push(c);
-                        }
-                    }
-                    i += 1;
-                }
+                let set = subtree(app, *t);
                 let p = app.procs.iter().find(|p| p.pid == t.pid)?;
                 let set = kill::own_targets(app.procs.iter().filter(|p| set.contains(&Target { pid: p.pid, start: p.start })), me);
                 Some((crate::data::apps::process_label(p, app), app.icon_path.clone(), set))
@@ -327,14 +339,84 @@ impl Monitor {
         out.filter(|(_, _, targets)| !targets.is_empty())
     }
 
+    /// Ask to end (or force quit) `pick`.
+    fn ask_end(&mut self, pick: &Pick, force: bool) {
+        if let Some((name, icon, targets)) = self.targets_for(pick) {
+            self.menu = None;
+            self.ending = Some(Ending { name, icon, targets, phase: Phase::Confirm, opened: Instant::now(), force });
+        }
+    }
+
+    fn menu_act(&mut self, a: menu::Act) -> Task<Msg> {
+        let Some(m) = self.menu.clone() else { return Task::none() };
+        let root = Root::system();
+        if let menu::Act::Open(sub) = a {
+            if let Some(menu) = &mut self.menu {
+                menu.sub = Some(sub);
+            }
+            return Task::none();
+        }
+        self.menu = None;
+        match a {
+            menu::Act::Open(_) => {}
+            menu::Act::Reveal => {
+                if let Some(exe) = m.exe {
+                    std::thread::spawn(move || crate::data::reveal::show(&exe));
+                }
+            }
+            menu::Act::Properties => self.open_props(&m.pick),
+            menu::Act::Suspend => {
+                kill::signal(&root, &m.targets, libc::SIGSTOP);
+            }
+            menu::Act::Resume => {
+                kill::signal(&root, &m.targets, libc::SIGCONT);
+            }
+            menu::Act::Priority(n) => {
+                crate::data::priority::set(&root, &m.targets, n);
+            }
+            menu::Act::CopyName => return iced::clipboard::write(m.name),
+            menu::Act::CopyPid => return iced::clipboard::write(m.lead.pid.to_string()),
+            menu::Act::CopyCommand => return iced::clipboard::write(m.cmdline),
+            menu::Act::EndTask => self.ask_end(&m.pick, false),
+            menu::Act::ForceQuit => self.ask_end(&m.pick, true),
+        }
+        Task::none()
+    }
+
+    /// Opens Properties for `pick`: the app's leader, or the row's process.
+    fn open_props(&mut self, pick: &Pick) {
+        let Some(app) = self.apps.iter().find(|a| &a.key == pick.key()) else { return };
+        let (target, name, group) = match pick {
+            Pick::App(_) => {
+                let Some(p) = app.procs.iter().find(|p| p.pid == app.leader) else { return };
+                let group = (app.procs.len() > 1).then_some((app.procs.len(), app.mem));
+                (Target { pid: p.pid, start: p.start }, app.name.clone(), group)
+            }
+            Pick::Proc(_, t) => {
+                let Some(p) = app.procs.iter().find(|p| p.pid == t.pid) else { return };
+                (*t, crate::data::apps::process_label(p, app), None)
+            }
+        };
+        // SAFETY: sysconf has no preconditions.
+        let clk = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64;
+        if let Some(details) = crate::data::details::read(&Root::system(), target, clk) {
+            self.props = Some(dialog::Props { name, icon: app.icon_path.clone(), details, group, show_env: false, opened: Instant::now() });
+        }
+    }
+
     fn animating(&self) -> bool {
         let now = Instant::now();
         let reduced = motion::reduced();
         let tab = now.saturating_duration_since(self.tab_at) < TAB_FADE && !reduced;
-        let dialog = self.ending.as_ref().is_some_and(|e| now.saturating_duration_since(e.opened) < DIALOG_IN) && !reduced;
+        let dialog = [self.ending.as_ref().map(|e| e.opened), self.props.as_ref().map(|p| p.opened)]
+            .into_iter()
+            .flatten()
+            .any(|at| now.saturating_duration_since(at) < DIALOG_IN)
+            && !reduced;
+        let menu = self.menu.as_ref().is_some_and(|m| now.saturating_duration_since(m.opened) < menu::MENU_IN) && !reduced;
         let glide = self.tab != Tab::Processes && self.moving() && now.saturating_duration_since(self.sample_at) < GLIDE;
         let tweens = self.tab == Tab::Overview && self.moving() && now.saturating_duration_since(self.sample_at) < EASE;
-        tab || dialog || glide || tweens
+        tab || dialog || menu || glide || tweens
     }
 
     /// Frame interval: 60 fps for the short transitions; for glides about one
@@ -343,7 +425,7 @@ impl Monitor {
     /// History's 5 and 30 minute charts move a few pixels a second: 8 and 4 fps.
     fn frame_ms(&self) -> u64 {
         let now = Instant::now();
-        if now.saturating_duration_since(self.tab_at) < TAB_FADE || self.ending.is_some() {
+        if now.saturating_duration_since(self.tab_at) < TAB_FADE || self.ending.is_some() || self.props.is_some() || self.menu.is_some() {
             return 16;
         }
         match (self.tab, self.range) {
@@ -398,12 +480,21 @@ impl Monitor {
                     self.glass.active = false;
                     BACKGROUND.store(true, Ordering::Relaxed);
                 }
-                Event::Keyboard(iced::keyboard::Event::KeyPressed { key, .. }) => {
+                Event::Mouse(iced::mouse::Event::CursorMoved { position }) => self.cursor = position,
+                Event::Keyboard(iced::keyboard::Event::KeyPressed { key, modifiers, .. }) => {
                     use iced::keyboard::{Key, key::Named};
+                    let calm = self.ending.is_none() && self.props.is_none() && self.menu.is_none();
                     match key {
+                        Key::Named(Named::Escape) if self.menu.is_some() => self.menu = None,
                         Key::Named(Named::Escape) if self.ending.is_some() => self.ending = None,
-                        Key::Named(Named::Delete) if self.tab == Tab::Processes && self.ending.is_none() => {
+                        Key::Named(Named::Escape) if self.props.is_some() => self.props = None,
+                        Key::Named(Named::Delete) if self.tab == Tab::Processes && calm => {
                             return self.update(Msg::EndTask);
+                        }
+                        Key::Named(Named::Enter) if modifiers.alt() && self.tab == Tab::Processes && calm => {
+                            if let Some(p) = self.selected.clone() {
+                                self.open_props(&p);
+                            }
                         }
                         _ => {}
                     }
@@ -433,10 +524,31 @@ impl Monitor {
                 }
             }
             Msg::EndTask => {
-                if let Some((name, icon, targets)) = self.end_targets() {
-                    self.ending = Some(Ending { name, icon, targets, phase: Phase::Confirm, opened: Instant::now() });
+                if let Some(p) = self.selected.clone() {
+                    self.ask_end(&p, false);
                 }
             }
+            Msg::RowMenu(pick) => {
+                if self.ending.is_none() && self.props.is_none() {
+                    if self.tab == Tab::Processes {
+                        self.selected = Some(pick.clone());
+                    }
+                    self.menu = menu::RowMenu::open(self, pick, self.cursor);
+                }
+            }
+            Msg::MenuAct(a) => return self.menu_act(a),
+            Msg::SubMenu(sub) => {
+                if let Some(m) = &mut self.menu {
+                    m.sub = sub;
+                }
+            }
+            Msg::CloseMenu => self.menu = None,
+            Msg::ToggleEnv => {
+                if let Some(p) = &mut self.props {
+                    p.show_env = !p.show_env;
+                }
+            }
+            Msg::CloseProps => self.props = None,
             Msg::Confirm => {
                 if let Some(e) = &mut self.ending {
                     kill::signal(&Root::system(), &e.targets, libc::SIGTERM);
@@ -519,21 +631,24 @@ impl Monitor {
             let veil = Color { a: (1.0 - p) * 0.9, ..t.bg };
             stack![
                 body,
-                container(iced::widget::Space::new())
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .style(move |_| veil_style(veil, corner))
+                container(iced::widget::Space::new()).width(Length::Fill).height(Length::Fill).style(move |_| veil_style(veil, corner))
             ]
             .into()
         } else {
             body.into()
         };
         let content = column![frame::drag_region(header, Msg::Drag, Msg::ToggleMax, Some(Msg::Menu)), body];
-        let content: Element<'_, Msg> = match &self.ending {
-            Some(e) => stack![content, processes::dialog(t, e, self.now, corner)].into(),
-            None => content.into(),
-        };
-        frame::glass_frame(content, g.frame_look(), Msg::Resize).into()
+        let mut layers = stack![content];
+        if let Some(p) = &self.props {
+            layers = layers.push(dialog::properties(t, p, self.now, corner));
+        }
+        if let Some(e) = &self.ending {
+            layers = layers.push(dialog::end_task(t, e, self.now, corner));
+        }
+        if let Some(m) = &self.menu {
+            layers = layers.push(menu::view(t, m, self.size, self.now));
+        }
+        frame::glass_frame(layers, g.frame_look(), Msg::Resize).into()
     }
 
     pub fn subscription(&self) -> Subscription<Msg> {
@@ -551,6 +666,23 @@ impl Monitor {
         }
         Subscription::batch(subs)
     }
+}
+
+/// The process `t` and everything below it in the app's tree.
+pub(crate) fn subtree(app: &App, t: Target) -> Vec<Target> {
+    let mut set = vec![t];
+    let mut i = 0;
+    while i < set.len() {
+        let parent = set[i].pid;
+        for p in &app.procs {
+            let c = Target { pid: p.pid, start: p.start };
+            if p.ppid == parent && !set.contains(&c) {
+                set.push(c);
+            }
+        }
+        i += 1;
+    }
+    set
 }
 
 /// The tab-change veil over the body. The window clips nothing to its rounded

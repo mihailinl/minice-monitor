@@ -1,16 +1,15 @@
 //! Processes: apps with their process trees, search, sort, End task.
 
 use super::parts::{self, LABEL, SMALL};
-use super::{Column, Ending, Monitor, Msg, Phase, Pick, Sort, glyphs};
+use super::{Column, Monitor, Msg, Pick, Sort, glyphs};
 use crate::data::apps::{self, App, Key};
 use crate::data::kill::Target;
 use crate::data::procs::Process;
 use crate::format;
-use iced::widget::{Space, button, canvas, column, container, row, scrollable, text, text_input};
+use iced::widget::{Space, button, canvas, column, container, mouse_area, row, scrollable, text, text_input};
 use iced::{Alignment, Border, Color, Element, Length, Padding, Point, Rectangle, Renderer, Theme, mouse};
 use minice_glass::{Tokens, fonts};
 use std::cmp::Ordering;
-use std::time::Instant;
 
 const ROW_H: f32 = 40.0;
 /// The table pane's corner radius; the sticky header's plate follows it at the top.
@@ -81,6 +80,16 @@ pub fn end_button<'a>(t: &Tokens, enabled: bool) -> Element<'a, Msg> {
     container(b).center_y(34).into()
 }
 
+/// A row is shown as suspended when every process in it is stopped.
+pub fn is_suspended(mut states: impl Iterator<Item = char>) -> bool {
+    let mut any = false;
+    let all = states.all(|c| {
+        any = true;
+        c == 'T' || c == 't'
+    });
+    any && all
+}
+
 fn cmp_f32(a: f32, b: f32) -> Ordering {
     a.partial_cmp(&b).unwrap_or(Ordering::Equal)
 }
@@ -141,6 +150,7 @@ pub fn view(m: &Monitor) -> Element<'_, Msg> {
             None,
             Msg::Toggle(app.key.clone()),
             26.0,
+            is_suspended(app.procs.iter().map(|p| p.state)),
         );
         rows = rows.push(table_row(t, m, pick, name, app.cpu, app.mem, app.gpu, app.disk_bps, app.leader, mem_hot));
         if expanded && app.procs.len() > 1 {
@@ -155,7 +165,8 @@ pub fn view(m: &Monitor) -> Element<'_, Msg> {
                 let target = Target { pid: p.pid, start: p.start };
                 let label = apps::process_label(p, app);
                 let toggle = Msg::ToggleProc(target);
-                let name = name_cell(t, app, r.expanded, r.has_children, &label, None, &r.guides, Some(r.depth), toggle, 26.0);
+                let name =
+                    name_cell(t, app, r.expanded, r.has_children, &label, None, &r.guides, Some(r.depth), toggle, 26.0, p.state == 'T');
                 rows =
                     rows.push(table_row(t, m, Pick::Proc(app.key.clone(), target), name, p.cpu, p.mem, p.gpu, p.disk_bps, p.pid, mem_hot));
             }
@@ -180,13 +191,7 @@ pub fn view(m: &Monitor) -> Element<'_, Msg> {
     .height(34);
 
     let (view, ring, line5) = (t.view, t.white(0.05), t.white(0.05));
-    let scroller = scrollable(rows).height(Length::Fill).style(move |th, st| {
-        let mut s = scrollable::default(th, st);
-        s.vertical_rail.background = None;
-        s.vertical_rail.scroller.background = Color { a: 0.18, ..Color::WHITE }.into();
-        s.vertical_rail.border = Border::default();
-        s
-    });
+    let scroller = scrollable(rows).height(Length::Fill).style(parts::scroll_style);
     container(column![header, scroller, hline(line5), status])
         .width(Length::Fill)
         .height(Length::Fill)
@@ -305,6 +310,7 @@ fn name_cell<'a>(
     depth: Option<usize>,
     toggle: Msg,
     tile: f32,
+    suspended: bool,
 ) -> Element<'a, Msg> {
     let muted = t.muted;
     let white8 = t.white(0.08);
@@ -337,6 +343,16 @@ fn name_cell<'a>(
     .align_y(Alignment::Center);
     if let Some(n) = count.filter(|n| *n > 1) {
         name = name.push(text(format!("({n})")).size(SMALL).color(t.muted));
+    }
+    if suspended {
+        let plate = t.white(0.08);
+        name = name.push(container(text("Suspended").size(11).font(fonts::MEDIUM).color(t.muted)).padding([2, 8]).style(move |_| {
+            container::Style {
+                background: Some(plate.into()),
+                border: Border { radius: 999.0.into(), ..Default::default() },
+                ..Default::default()
+            }
+        }));
     }
     r.push(name).into()
 }
@@ -373,6 +389,7 @@ fn table_row<'a>(
         cell(text(pid.to_string()).size(SMALL).font(parts::mono()).color(t.muted).into(), W[5], p(12.0, 18.0)),
     ];
     let (hover_bg, sel_bg, line) = (t.white(0.04), t.white(0.1), t.white(0.05));
+    let menu = Msg::RowMenu(pick.clone());
     let b = button(content).padding(0).width(Length::Fill).on_press(Msg::Select(pick)).style(move |_, st| button::Style {
         background: if selected {
             Some(sel_bg.into())
@@ -383,97 +400,7 @@ fn table_row<'a>(
         },
         ..Default::default()
     });
-    column![b, hline(line)].padding(Padding { right: 10.0, ..Padding::ZERO }).into()
-}
-
-/// The End task dialog over a dimmed window.
-/// `window_radius`: the window's corner radius (0 when maximized), which the
-/// scrim follows so it dims the corners too.
-pub fn dialog<'a>(t: &Tokens, e: &Ending, now: Instant, window_radius: f32) -> Element<'a, Msg> {
-    let p = minice_glass::motion::progress(e.opened, super::DIALOG_IN, now);
-    let scrim = Color { a: 0.45 * p, ..Color::from_rgb8(4, 5, 8) };
-    let (title, body, action, msg) = match e.phase {
-        Phase::Confirm | Phase::Ending(_) => {
-            let n = e.targets.len();
-            let body = if n == 1 {
-                "Unsaved work in it will be lost.".to_string()
-            } else {
-                format!("Unsaved work in its {n} processes will be lost.")
-            };
-            (format!("End {}?", e.name), body, "End task", Msg::Confirm)
-        }
-        Phase::Stuck => (
-            format!("{} is still running", e.name),
-            "Force quit stops it at once. Unsaved work will be lost.".to_string(),
-            "Force quit",
-            Msg::ForceQuit,
-        ),
-    };
-    let busy = matches!(e.phase, Phase::Ending(_));
-    let (field, ink, danger) = (t.field, t.ink, t.danger);
-    let white12 = t.white(0.12);
-    let cancel = button(container(text("Cancel").size(14).font(fonts::MEDIUM).color(ink)).center_y(36))
-        .height(36)
-        .padding([0, 16])
-        .on_press(Msg::Cancel)
-        .style(move |_, st| button::Style {
-            background: Some(if matches!(st, button::Status::Hovered | button::Status::Pressed) { white12 } else { field }.into()),
-            border: Border { radius: 999.0.into(), ..Default::default() },
-            text_color: ink,
-            ..Default::default()
-        });
-    let on_danger = Color::from_rgb8(0x1a, 0x0b, 0x0e);
-    let mut act = button(container(text(action).size(14).font(fonts::SEMIBOLD).color(on_danger)).center_y(36))
-        .height(36)
-        .padding([0, 16])
-        .style(move |_, st| button::Style {
-            background: Some(
-                match st {
-                    button::Status::Hovered => {
-                        Color { r: (danger.r * 1.08).min(1.0), g: (danger.g * 1.08).min(1.0), b: (danger.b * 1.08).min(1.0), ..danger }
-                    }
-                    button::Status::Disabled => Color { a: 0.6, ..danger },
-                    _ => danger,
-                }
-                .into(),
-            ),
-            border: Border { radius: 999.0.into(), ..Default::default() },
-            text_color: on_danger,
-            ..Default::default()
-        });
-    if !busy {
-        act = act.on_press(msg);
-    }
-    let head = row![parts::app_tile(t, e.icon.as_deref(), glyphs::GEAR, 40.0), text(title).size(17).font(fonts::SEMIBOLD).color(ink)]
-        .spacing(12)
-        .align_y(Alignment::Center);
-    let menu = t.menu;
-    let edge = t.white(0.3);
-    let card = container(
-        column![head, text(body).size(14).color(t.muted).line_height(1.5), row![Space::new().width(Length::Fill), cancel, act].spacing(8)]
-            .spacing(16),
-    )
-    .width(380)
-    .padding(20)
-    .style(move |_| container::Style {
-        background: Some(menu.into()),
-        border: Border { radius: 22.0.into(), width: 0.0, color: Color::TRANSPARENT },
-        shadow: iced::Shadow {
-            color: Color { a: 0.75, ..Color::from_rgb8(4, 5, 8) },
-            offset: iced::Vector::new(0.0, 24.0),
-            blur_radius: 60.0,
-        },
-        ..Default::default()
-    });
-    let _ = edge;
-    let card = container(card).padding(Padding { top: (1.0 - p) * 8.0, ..Padding::ZERO });
-    // Clicks on the scrim do nothing (the dialog decides); the window stays put.
-    iced::widget::mouse_area(container(card).center(Length::Fill).style(move |_| container::Style {
-        background: Some(scrim.into()),
-        border: Border { radius: window_radius.into(), ..Default::default() },
-        ..Default::default()
-    }))
-    .into()
+    column![mouse_area(b).on_right_press(menu), hline(line)].padding(Padding { right: 10.0, ..Padding::ZERO }).into()
 }
 
 #[cfg(test)]
@@ -487,6 +414,7 @@ mod tests {
             pid,
             ppid: 1,
             comm: comm.into(),
+            state: 'S',
             start: pid as u64,
             fixed: Arc::new(Fixed::default()),
             cpu,
@@ -524,6 +452,13 @@ mod tests {
         assert!(matches(&a, "10"));
         assert!(!matches(&a, "1"), "pid matches whole");
         assert!(matches(&a, ""));
+    }
+
+    #[test]
+    fn suspended_rows() {
+        assert!(is_suspended("TT".chars()));
+        assert!(!is_suspended("TS".chars()), "one still runs");
+        assert!(!is_suspended("".chars()));
     }
 
     #[test]
