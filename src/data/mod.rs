@@ -16,6 +16,7 @@ pub mod priority;
 pub mod procs;
 pub mod reveal;
 pub mod sampler;
+pub mod services;
 mod text;
 
 use std::path::PathBuf;
