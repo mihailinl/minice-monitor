@@ -1086,10 +1086,9 @@ fn show_requests() -> Subscription<crate::single::Show> {
 }
 
 pub fn run(tab: Tab) -> iced::Result {
-    if std::env::var_os("ICED_BACKEND").is_none() {
-        // SAFETY: first thing the UI does, before iced starts any threads.
-        unsafe { std::env::set_var("ICED_BACKEND", "tiny-skia") };
-    }
+    // The renderer: wgpu where there is a GPU (the default `wgpu` feature; iced falls back to tiny-skia by itself,
+    // ICED_BACKEND overrides), tiny-skia in a --no-default-features build. Both keep the window's alpha for the blur
+    // (glass's patched iced_wgpu and softbuffer) and draw the glass alike (tools/renderer-bench.sh, HANDOFF.md).
     // KDE's Rounded Corners effect would stroke a black outline over the glass rim.
     minice_glass::kwin_effects::keep_own_frame(APP_ID);
     let app = iced::application(move || Monitor::boot(tab), Monitor::update, Monitor::view)

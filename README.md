@@ -66,6 +66,9 @@ Data files go to `$XDG_DATA_HOME` when it is set; `--no-build` installs an exist
 `./uninstall.sh --purge` also deletes the small state file that holds today's network totals. To build without installing, run
 `cargo build --release`.
 
+Monitor draws with the GPU (wgpu) when there is one and with the CPU (tiny-skia) otherwise; `ICED_BACKEND=tiny-skia`
+picks the CPU. `cargo build --release --no-default-features` builds a CPU-only binary, 6 MB smaller.
+
 ## Use
 
 ```sh
