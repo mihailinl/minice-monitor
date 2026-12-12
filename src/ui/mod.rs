@@ -6,6 +6,7 @@ mod card;
 mod chart;
 mod columns;
 mod dialog;
+mod fans;
 mod freeze;
 mod glyphs;
 mod history;
@@ -172,6 +173,8 @@ pub enum Msg {
     SvcStop,
     /// The Memory & swap dialog.
     Swap(swap::SwapMsg),
+    /// The Fans card's menu and Rename dialog.
+    Fan(fans::FanMsg),
 }
 
 /// One sample's apps and process counts.
@@ -220,6 +223,8 @@ pub struct Monitor {
     pub(crate) clk: f64,
     /// Ctrl held: the Processes and Services lists pause.
     pub(crate) freeze: freeze::Freeze<AppList, Vec<crate::data::services::Service>>,
+    /// Fan names, kinds, angles; the Fans menu and Rename dialog.
+    pub(crate) fans: fans::Fans,
     /// The pointer in window coordinates (where a menu opens).
     cursor: Point,
     now: Instant,
@@ -274,6 +279,7 @@ impl Monitor {
             freeze: freeze::Freeze::default(),
             boot_secs: crate::data::details::boot_time(&Root::system()).unwrap_or(0),
             clk,
+            fans: fans::Fans::load(),
             cursor: Point::ORIGIN,
             now,
         };
@@ -344,6 +350,14 @@ impl Monitor {
             && let Some(list) = self.freeze.apps((apps.clone(), s.counts))
         {
             self.set_apps(list);
+        }
+        self.fans.observe(&s.fans);
+        // a stopped pump is an alarm: one notification per stop (fans::Fans::newly_stopped)
+        for f in self.fans.newly_stopped(&s.fans) {
+            crate::data::notify::critical(
+                format!("{} stopped", self.fans.name(f)),
+                "The liquid cooler's pump reads 0 RPM. The CPU will overheat without it: check the cooler.".into(),
+            );
         }
         self.snap = Some(s);
     }
@@ -441,6 +455,11 @@ impl Monitor {
             self.toggle_column(c);
             return Task::none();
         }
+        if let menu::Act::Fan(fa) = a {
+            let all = self.snap.as_ref().map(|s| s.fans.clone()).unwrap_or_default();
+            self.fans.act(fa, &all);
+            return if self.fans.rename.is_some() { fans::Fans::focus_name() } else { Task::none() };
+        }
         let Some(m) = self.menu.clone() else { return Task::none() };
         let root = Root::system();
         if let menu::Act::Open(sub) = a {
@@ -479,7 +498,7 @@ impl Monitor {
             menu::Act::CopyCommand => return iced::clipboard::write(m.cmdline),
             menu::Act::EndTask => self.ask_end(&m.pick, false),
             menu::Act::ForceQuit => self.ask_end(&m.pick, true),
-            menu::Act::Service(_) | menu::Act::Column(_) => {}
+            menu::Act::Service(_) | menu::Act::Column(_) | menu::Act::Fan(_) => {}
         }
         Task::none()
     }
@@ -493,6 +512,8 @@ impl Monitor {
             || self.svc_menu.is_some()
             || self.svc_stop.is_some()
             || self.col_menu.is_some()
+            || self.fans.menu.is_some()
+            || self.fans.rename.is_some()
     }
 
     fn service_act(&mut self, a: menu::SvcAct) -> Task<Msg> {
@@ -548,12 +569,18 @@ impl Monitor {
             self.props.as_ref().map(|p| p.opened),
             self.svc_stop.as_ref().map(|s| s.1),
             self.swap.as_ref().map(|s| s.opened),
+            self.fans.rename.as_ref().map(|r| r.opened),
         ]
         .into_iter()
         .flatten()
         .any(|at| now.saturating_duration_since(at) < DIALOG_IN)
             && !reduced;
-        let menu = [self.menu.as_ref().map(|m| m.opened), self.svc_menu.as_ref().map(|m| m.opened), self.col_menu.map(|m| m.1)]
+        let menu = [
+            self.menu.as_ref().map(|m| m.opened),
+            self.svc_menu.as_ref().map(|m| m.opened),
+            self.col_menu.map(|m| m.1),
+            self.fans.menu.as_ref().map(|m| m.2),
+        ]
             .into_iter()
             .flatten()
             .any(|at| now.saturating_duration_since(at) < menu::MENU_IN)
@@ -561,7 +588,8 @@ impl Monitor {
         let glide =
             matches!(self.tab, Tab::Overview | Tab::History) && self.moving() && now.saturating_duration_since(self.sample_at) < GLIDE;
         let tweens = self.tab == Tab::Overview && self.moving() && now.saturating_duration_since(self.sample_at) < EASE;
-        tab || dialog || menu || glide || tweens
+        let fans = self.tab == Tab::Overview && self.moving() && self.snap.as_ref().is_some_and(|s| self.fans.animating(&s.fans));
+        tab || dialog || menu || glide || tweens || fans
     }
 
     /// Frame interval: 60 fps for the short transitions; for glides about one
@@ -573,16 +601,24 @@ impl Monitor {
         if now.saturating_duration_since(self.tab_at) < TAB_FADE || self.overlay_open() {
             return 16;
         }
+        let fans = match (&self.snap, self.tab == Tab::Overview && self.moving()) {
+            (Some(s), true) => self.fans.frame_ms(&s.fans),
+            _ => None,
+        };
         match (self.tab, self.range) {
             (Tab::History, Range::Min5) => 120,
             (Tab::History, Range::Min30) => 250,
-            _ => 80,
+            _ => fans.unwrap_or(80).min(80),
         }
     }
 
     pub fn update(&mut self, m: Msg) -> Task<Msg> {
         // Every view draws at the time of its last update.
         self.now = Instant::now();
+        let turning = self.tab == Tab::Overview && self.moving();
+        if let Some(s) = &self.snap {
+            self.fans.spin(&s.fans, self.now, turning);
+        }
         let Some(id) = self.id else {
             match m {
                 Msg::Id(Some(id)) => {
@@ -641,11 +677,15 @@ impl Monitor {
                     use iced::keyboard::{Key, key::Named};
                     let calm = !self.overlay_open();
                     match key {
-                        Key::Named(Named::Escape) if self.menu.is_some() || self.svc_menu.is_some() || self.col_menu.is_some() => {
+                        Key::Named(Named::Escape)
+                            if self.menu.is_some() || self.svc_menu.is_some() || self.col_menu.is_some() || self.fans.menu.is_some() =>
+                        {
                             self.menu = None;
                             self.svc_menu = None;
                             self.col_menu = None;
+                            self.fans.menu = None;
                         }
+                        Key::Named(Named::Escape) if self.fans.rename.is_some() => self.fans.rename = None,
                         Key::Named(Named::Escape) if self.svc_stop.is_some() => self.svc_stop = None,
                         Key::Named(Named::Escape) if self.ending.is_some() => self.ending = None,
                         Key::Named(Named::Escape) if self.props.is_some() => self.props = None,
@@ -713,7 +753,14 @@ impl Monitor {
                 self.menu = None;
                 self.svc_menu = None;
                 self.col_menu = None;
+                self.fans.menu = None;
             }
+            Msg::Fan(fans::FanMsg::Menu(target)) => {
+                if !self.overlay_open() {
+                    self.fans.menu = Some((target, self.cursor, Instant::now()));
+                }
+            }
+            Msg::Fan(fm) => self.fans.update(fm),
             Msg::Services(r) => match r {
                 Ok(list) => {
                     if let Some(list) = self.freeze.services(list) {
@@ -876,6 +923,14 @@ impl Monitor {
         }
         if let Some((at, opened)) = self.col_menu {
             layers = layers.push(menu::overlay(t, menu::column_items(self.columns), None, at, opened, self.size, self.now));
+        }
+        if let (Some(r), Some(s)) = (&self.fans.rename, &self.snap) {
+            let label = s.fans.iter().find(|f| f.key == r.key).map(|f| f.label.to_string()).unwrap_or_default();
+            layers = layers.push(fans::rename_dialog(t, r, &label, self.now, corner));
+        }
+        if let (Some((target, at, opened)), Some(s)) = (&self.fans.menu, &self.snap) {
+            let fan = target.as_ref().and_then(|k| s.fans.iter().find(|f| &f.key == k));
+            layers = layers.push(menu::overlay(t, self.fans.menu_items(fan, &s.fans), None, *at, *opened, self.size, self.now));
         }
         frame::glass_frame(layers, g.frame_look(), Msg::Resize).into()
     }

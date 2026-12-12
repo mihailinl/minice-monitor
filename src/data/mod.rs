@@ -13,6 +13,7 @@ pub mod gpu;
 pub mod kill;
 pub mod mem;
 pub mod net;
+pub mod notify;
 pub mod priority;
 pub mod procs;
 pub mod reveal;

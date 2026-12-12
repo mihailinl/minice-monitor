@@ -1,4 +1,4 @@
-//! Overview: CPU (two columns), Memory, GPU, Network, Top processes.
+//! Overview (handoff v7 §5): four columns. CPU (three wide) and Memory; GPU, Network, Fans, Top processes.
 
 use super::bars::Bars;
 use super::chart::{Chart, Fill, Line};
@@ -19,9 +19,9 @@ pub fn view(m: &Monitor, width: f32) -> Element<'_, Msg> {
     let Some(s) = &m.snap else {
         return Space::new().into();
     };
-    let col = ((width - 2.0 * GAP) / 3.0).floor();
+    let col = ((width - 3.0 * GAP) / 4.0).floor();
     let top = row![
-        container(cpu(m, t, s)).width(2.0 * col + GAP).height(Length::Fill),
+        container(cpu(m, t, s)).width(3.0 * col + 2.0 * GAP).height(Length::Fill),
         container(memory(m, t, s)).width(Length::Fill).height(Length::Fill),
     ]
     .spacing(GAP)
@@ -31,6 +31,7 @@ pub fn view(m: &Monitor, width: f32) -> Element<'_, Msg> {
         bottom = bottom.push(container(g).width(col).height(Length::Fill));
     }
     bottom = bottom.push(container(network(m, t, s)).width(Length::Fill).height(Length::Fill));
+    bottom = bottom.push(container(super::fans::card(&m.fans, t, &s.fans, m.moving())).width(col).height(Length::Fill));
     bottom = bottom.push(container(top_processes(m, t)).width(col).height(Length::Fill));
     column![top, bottom].spacing(GAP).into()
 }
@@ -58,10 +59,12 @@ fn cpu<'a>(m: &'a Monitor, t: &Tokens, s: &crate::data::sampler::Snapshot) -> El
     if let Some(temp) = c.temp_c {
         sub.push(format!("{temp:.0} °C"));
     }
-    let head = row![
-        parts::heading(t, "CPU", c.model.to_string()),
-        column![parts::big(t, format::pct(c.total)), text(sub.join(" · ")).size(SMALL).color(t.muted)].spacing(2).align_x(Alignment::End)
-    ]
+    // clock · temperature, and under it the CPU's cooling: radiator fans · pump (air: the CPU fan alone)
+    let mut right = column![parts::big(t, format::pct(c.total)), text(sub.join(" · ")).size(SMALL).color(t.muted)].spacing(2).align_x(Alignment::End);
+    if let Some(cooling) = super::fans::cpu_line(&m.fans, t, &s.fans, m.moving()) {
+        right = right.push(cooling);
+    }
+    let head = row![parts::heading(t, "CPU", c.model.to_string()), right]
     .spacing(12);
     let chart = spark(m, t, vec![(&m.hist.cpu, t.accent, 1.8, false, Fill::Fade(0.34))], 1.0, 112.0);
 
@@ -179,7 +182,12 @@ fn gpu<'a>(m: &'a Monitor, t: &Tokens, s: &crate::data::sampler::Snapshot) -> Op
     }
     let temp = r.temp_c.map(|c| format!("{c:.0} °C")).unwrap_or_default();
     let power = r.power_w.map(|w| format!("{w:.0} W")).unwrap_or_default();
-    foot = foot.push(row![text(temp).size(SMALL).color(t.muted).width(Length::Fill), text(power).size(SMALL).color(t.muted)]);
+    // temperature · GPU fan (or "Stopped" with a still fan) · power
+    let mut last = row![text(temp).size(SMALL).color(t.muted), Space::new().width(Length::Fill)].align_y(Alignment::Center);
+    if let Some(fan) = super::fans::gpu_line(&m.fans, t, &s.fans, g.hwmon.as_deref(), m.moving()) {
+        last = last.push(fan).push(Space::new().width(Length::Fill));
+    }
+    foot = foot.push(last.push(text(power).size(SMALL).color(t.muted)));
     Some(parts::card(t, column![head, Space::new().height(12), chart, Space::new().height(Length::Fill), foot], pad()))
 }
 
@@ -249,12 +257,13 @@ fn top_processes<'a>(m: &'a Monitor, t: &Tokens) -> Element<'a, Msg> {
         let cell = |e: Element<'a, Msg>, p: u16| container(e).width(Length::FillPortion(p)).height(34).center_y(34);
         let line = row![
             cell(name.into(), 58).padding(Padding { right: 8.0, ..Padding::ZERO }).clip(true),
-            cell(text(format::pct_fine(a.cpu)).size(LABEL).color(t.ink).into(), 20)
+            // numbers on one line: a four-column Overview leaves this card a quarter of the window
+            cell(text(format::pct_fine(a.cpu)).size(LABEL).color(t.ink).wrapping(text::Wrapping::None).into(), 20)
                 .align_x(iced::alignment::Horizontal::Right)
                 .padding([0, 8]),
-            cell(text(format::mem(a.mem)).size(LABEL).color(t.muted).into(), 22)
+            cell(text(format::mem(a.mem)).size(LABEL).color(t.muted).wrapping(text::Wrapping::None).into(), 22)
                 .align_x(iced::alignment::Horizontal::Right)
-                .padding([0, 8]),
+                .padding(Padding { left: 4.0, right: 8.0, ..Padding::ZERO }),
         ];
         // The same menu as a row of the Processes table.
         table = table.push(iced::widget::mouse_area(line).on_right_press(Msg::RowMenu(super::Pick::App(a.key.clone()))));

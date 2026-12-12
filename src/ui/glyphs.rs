@@ -18,3 +18,7 @@ pub const PRIORITY: &str = "M6 18.5v-4M12 18.5v-8M18 18.5V5.5";
 pub const RESTART: &str = "M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4";
 /// Memory: a RAM stick with its contacts.
 pub const MEMORY: &str = "M3.5 7.5h17v8h-17zM7 15.5v3M10.5 15.5v3M14 15.5v3M17.5 15.5v3M7.5 10.5v2M12 10.5v2M16.5 10.5v2";
+/// A fan: hub and four swept blades (menu lines; the Fans card draws its own picture).
+pub const FAN: &str = "M12 10a2 2 0 1 0 .01 0zM12 10c0-3 1-6 4-6M14 12c3 0 6 1 6 4M12 14c0 3-1 6-4 6M10 12c-3 0-6-1-6-4";
+/// A water drop: the pump.
+pub const DROP: &str = "M12 3.5c2.5 3.6 5.5 6.6 5.5 10a5.5 5.5 0 0 1-11 0c0-3.4 3-6.4 5.5-10z";

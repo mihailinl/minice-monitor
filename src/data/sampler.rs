@@ -91,6 +91,11 @@ pub struct Sampler {
     temp: Option<PathBuf>,
     cards: Vec<Card>,
     fan_sensors: Vec<fans::Sensor>,
+    /// Where fans are read: the system, or `MINICE_MONITOR_FANS_ROOT` (a fixture tree with `sys/class/hwmon`, for
+    /// screenshots of states a real machine should not be put in, such as a stopped pump).
+    fan_root: Root,
+    /// The last fan readings (read every second only while Overview is in front).
+    fans: Vec<Fan>,
     /// Board fans seen turning (`fans::mark_empty`).
     fans_seen: std::collections::HashSet<Arc<str>>,
     ram_label: Option<Arc<str>>,
@@ -153,6 +158,10 @@ impl Sampler {
         let cards = gpu::find_cards(&root, &["/usr/share/hwdata/pci.ids".into(), "/usr/share/misc/pci.ids".into()]);
         // SAFETY: sysconf has no preconditions.
         let clk = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+        let fan_root = match std::env::var_os("MINICE_MONITOR_FANS_ROOT") {
+            Some(d) => Root { proc_dir: root.proc_dir.clone(), sys_dir: PathBuf::from(d).join("sys") },
+            None => root.clone(),
+        };
         Sampler {
             model: cpu::read_model(&root).into(),
             temp: cpu::find_temp_sensor(&root),
@@ -166,6 +175,8 @@ impl Sampler {
             cpus,
             cards,
             fan_sensors: Vec::new(),
+            fan_root,
+            fans: Vec::new(),
             fans_seen: Default::default(),
             ram_label: None,
             prev_net: None,
@@ -227,9 +238,15 @@ impl Sampler {
 
         // hwmon chips can come later (a sensor driver loaded while Monitor runs): look again every 10 s
         if self.seq % 10 == 1 {
-            self.fan_sensors = fans::find(&self.root);
+            self.fan_sensors = fans::find(&self.fan_root);
         }
-        let fans = fans::mark_empty(fans::read(&self.fan_sensors), &mut self.fans_seen);
+        // A board chip's fans cost: nct6775 refreshes all its registers over port I/O on a read (~0.3 % of a core
+        // at one read a second). Every second while Overview shows them; else every 5 s (still in time for the
+        // stopped-pump alarm).
+        if (demand == Demand::Top && !background) || self.seq % 5 == 1 || self.fans.is_empty() {
+            self.fans = fans::mark_empty(fans::read(&self.fan_sensors), &mut self.fans_seen);
+        }
+        let fans = self.fans.clone();
 
         let uptime_s = cpu::parse_uptime(&text::read(&self.root.proc("uptime")).unwrap_or_default());
         let net = self.sample_net(elapsed, uptime_s);

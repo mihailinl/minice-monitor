@@ -57,6 +57,8 @@ pub enum Act {
     Service(SvcAct),
     /// The column picker: show or hide this column.
     Column(super::columns::Col),
+    /// On the Fans card.
+    Fan(super::fans::FanAct),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

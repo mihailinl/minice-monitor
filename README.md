@@ -12,6 +12,12 @@ colours follow your desktop's colour scheme and accent as they change.
   Ryzen chips the threads are split into the 3D V-Cache and Frequency groups, found from
   each core's L3 cache size. Also memory (apps, cache, free, zram), the graphics card
   (AMD, read from sysfs), network traffic with today's totals, and the six busiest apps.
+- **Cooling**: every fan and pump the sensors report (`/sys/class/hwmon`: the board's sensor chip once its driver
+  is loaded, and the graphics card), turning at a scaled-down speed while the window is focused. The CPU card shows
+  the CPU's fan (with liquid cooling, the radiator's) and the pump. A stopped pump turns red and sends one desktop
+  notification; a graphics card's fan at rest just says "Stopped". Right-click a row to rename it, show it as a
+  pump or a fan, or use it as the CPU fan; right-click the card to show headers with nothing plugged in. Board
+  headers carry no names, so a small built-in table knows a few boards (today the ASRock B850M Pro RS).
 - **Processes**: apps rather than loose processes ("Brave (30)"). Each app opens into its
   process tree. You can sort by any column and search by name or PID. **End task** asks
   first. If the app is still running three seconds later, it offers **Force quit**.
