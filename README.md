@@ -50,8 +50,10 @@ cd minice-monitor
 ./install.sh            # builds and installs into ~/.local (binary, menu entry, icon)
 ```
 
-`./uninstall.sh` removes the same files. `./uninstall.sh --purge` also deletes the small
-state file that holds today's network totals. To build without installing, run
+Data files go to `$XDG_DATA_HOME` when it is set; `--no-build` installs an existing build.
+`./uninstall.sh` removes the same files; install leaves a copy at
+`~/.local/share/minice-monitor/uninstall.sh`, so it works without the repo too.
+`./uninstall.sh --purge` also deletes the small state file that holds today's network totals. To build without installing, run
 `cargo build --release`.
 
 ## Use
