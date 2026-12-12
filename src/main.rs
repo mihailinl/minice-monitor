@@ -9,6 +9,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 fn main() {
+    #[cfg(feature = "profile")]
+    minice_glass::profile::from_env("MINICE_MONITOR_PPROF");
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(i) = args.iter().position(|a| a == "--bench") {
         let secs: u64 = args.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or(30);

@@ -23,6 +23,9 @@ default = ["wgpu"]
 # +40 ms to the first frame and 6 MB of binary (tools/renderer-bench.sh, HANDOFF.md); --no-default-features builds
 # the software-only binary.
 wgpu = ["iced/wgpu"]
+# A sampling profiler for measuring frames (glass src/profile.rs): MINICE_MONITOR_PPROF=OUT, with
+# `--profile profiling` for names; not in a normal build.
+profile = ["minice-glass/profile"]
 
 [dev-dependencies]
 
@@ -30,6 +33,12 @@ wgpu = ["iced/wgpu"]
 lto = "thin"
 codegen-units = 4
 strip = true
+
+# `cargo build --profile profiling --features profile`: the release build with symbols, for the profiler
+[profile.profiling]
+inherits = "release"
+strip = false
+debug = "line-tables-only"
 
 # minice-glass needs these patches in the app's own manifest (see its vendor/README.md):
 # softbuffer keeps the alpha channel (translucent window), iced_tiny_skia draws like wgpu, iced_wgpu picks a
