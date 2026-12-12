@@ -200,6 +200,61 @@ pub fn bar<'a>(track: Color, height: f32, radius: f32, segments: &[(f32, Color)]
         .into()
 }
 
+/// A table pane's corner radius (Processes, Services); the sticky header's
+/// plate follows it at the top.
+pub const PANE_R: f32 = 18.0;
+
+/// A 1 px rule across.
+pub fn hline<'a>(c: Color) -> Element<'a, Msg> {
+    container(Space::new().height(1))
+        .width(Length::Fill)
+        .style(move |_| container::Style { background: Some(c.into()), ..Default::default() })
+        .into()
+}
+
+/// The header's dark plate. The pane's `clip` is rectangular, so a square
+/// plate would poke out of the pane's rounded top corners: round its top.
+pub fn header_plate(bg: Color) -> container::Style {
+    container::Style {
+        background: Some(bg.into()),
+        border: Border { radius: iced::border::top(PANE_R), ..Default::default() },
+        ..Default::default()
+    }
+}
+
+/// A table's sticky header: the cells on the dark plate, a rule under them.
+/// `cells` leaves 10 px on the right for the scroll bar.
+pub fn table_header<'a>(t: &Tokens, cells: iced::widget::Row<'a, Msg>) -> Element<'a, Msg> {
+    let bg = Color { a: 0.28, ..Color::BLACK };
+    iced::widget::column![
+        container(cells.padding(iced::Padding { right: 10.0, ..iced::Padding::ZERO })).style(move |_| header_plate(bg)),
+        hline(t.white(0.08))
+    ]
+    .into()
+}
+
+/// A table pane: header, scrolling rows, a rule and the status line, on the
+/// `view` plate with a 1 px ring.
+pub fn table_pane<'a>(
+    t: &Tokens,
+    header: Element<'a, Msg>,
+    rows: impl Into<Element<'a, Msg>>,
+    status: impl Into<Element<'a, Msg>>,
+) -> Element<'a, Msg> {
+    let (view, ring) = (t.view, t.white(0.05));
+    let scroller = iced::widget::scrollable(rows).height(Length::Fill).style(scroll_style);
+    container(iced::widget::column![header, scroller, hline(t.white(0.05)), status.into()])
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .clip(true)
+        .style(move |_| container::Style {
+            background: Some(view.into()),
+            border: Border { radius: PANE_R.into(), width: 1.0, color: ring },
+            ..Default::default()
+        })
+        .into()
+}
+
 /// A thin scroll thumb, white 18 %, on no rail.
 pub fn scroll_style(th: &iced::Theme, st: iced::widget::scrollable::Status) -> iced::widget::scrollable::Style {
     let mut s = iced::widget::scrollable::default(th, st);
@@ -215,4 +270,16 @@ pub fn mono() -> Font {
 
 pub fn icon<'a>(d: &'static str, size: f32, stroke: f32, color: Color) -> Element<'a, Msg> {
     glyph::icon(d, size, stroke, color)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn header_plate_follows_the_pane_corners() {
+        let r = header_plate(Color::BLACK).border.radius;
+        assert_eq!((r.top_left, r.top_right), (PANE_R, PANE_R), "rounded like the pane at the top");
+        assert_eq!((r.bottom_left, r.bottom_right), (0.0, 0.0), "square where it meets the rows");
+    }
 }

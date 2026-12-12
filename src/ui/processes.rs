@@ -6,14 +6,12 @@ use crate::data::apps::{self, App, Key};
 use crate::data::kill::Target;
 use crate::data::procs::Process;
 use crate::format;
-use iced::widget::{Space, button, canvas, column, container, mouse_area, row, scrollable, text, text_input};
+use iced::widget::{Space, button, canvas, column, container, mouse_area, row, text, text_input};
 use iced::{Alignment, Border, Color, Element, Length, Padding, Point, Rectangle, Renderer, Theme, mouse};
 use minice_glass::{Tokens, fonts};
 use std::cmp::Ordering;
 
 const ROW_H: f32 = 40.0;
-/// The table pane's corner radius; the sticky header's plate follows it at the top.
-pub const PANE_R: f32 = 18.0;
 /// Columns: Name 40 %, CPU 13 %, Memory 15 %, GPU 11 %, Disk 12 %, PID 9 %.
 const W: [u16; 6] = [40, 13, 15, 11, 12, 9];
 /// Tree: where depth 0 starts, the step per level, and the deepest level drawn indented.
@@ -190,25 +188,7 @@ pub fn view(m: &Monitor) -> Element<'_, Msg> {
     .padding([0, 18])
     .height(34);
 
-    let (view, ring, line5) = (t.view, t.white(0.05), t.white(0.05));
-    let scroller = scrollable(rows).height(Length::Fill).style(parts::scroll_style);
-    container(column![header, scroller, hline(line5), status])
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .clip(true)
-        .style(move |_| container::Style {
-            background: Some(view.into()),
-            border: Border { radius: PANE_R.into(), width: 1.0, color: ring },
-            ..Default::default()
-        })
-        .into()
-}
-
-fn hline<'a>(c: Color) -> Element<'a, Msg> {
-    container(Space::new().height(1))
-        .width(Length::Fill)
-        .style(move |_| container::Style { background: Some(c.into()), ..Default::default() })
-        .into()
+    parts::table_pane(t, header, rows, status)
 }
 
 fn header_row<'a>(t: &Tokens, sort: Sort) -> Element<'a, Msg> {
@@ -227,34 +207,17 @@ fn header_row<'a>(t: &Tokens, sort: Sort) -> Element<'a, Msg> {
         if right { c.align_x(iced::alignment::Horizontal::Right).into() } else { c.into() }
     };
     let p = |l: f32, r: f32| Padding { top: 0.0, right: r, bottom: 0.0, left: l };
-    let bar = t.white(0.08);
-    let bg = Color { a: 0.28, ..Color::BLACK };
-    column![
-        container(
-            row![
-                cell("Name", Some(Column::Name), W[0], false, p(18.0, 12.0)),
-                cell("CPU", Some(Column::Cpu), W[1], true, p(12.0, 12.0)),
-                cell("Memory", Some(Column::Memory), W[2], true, p(12.0, 12.0)),
-                cell("GPU", Some(Column::Gpu), W[3], true, p(12.0, 12.0)),
-                cell("Disk", Some(Column::Disk), W[4], true, p(12.0, 12.0)),
-                cell("PID", None, W[5], true, p(12.0, 18.0)),
-            ]
-            .padding(Padding { right: 10.0, ..Padding::ZERO })
-        )
-        .style(move |_| header_plate(bg)),
-        hline(bar)
-    ]
-    .into()
-}
-
-/// The header's dark plate. The pane's `clip` is rectangular, so a square
-/// plate would poke out of the pane's rounded top corners: round its top.
-fn header_plate(bg: Color) -> container::Style {
-    container::Style {
-        background: Some(bg.into()),
-        border: Border { radius: iced::border::top(PANE_R), ..Default::default() },
-        ..Default::default()
-    }
+    parts::table_header(
+        t,
+        row![
+            cell("Name", Some(Column::Name), W[0], false, p(18.0, 12.0)),
+            cell("CPU", Some(Column::Cpu), W[1], true, p(12.0, 12.0)),
+            cell("Memory", Some(Column::Memory), W[2], true, p(12.0, 12.0)),
+            cell("GPU", Some(Column::Gpu), W[3], true, p(12.0, 12.0)),
+            cell("Disk", Some(Column::Disk), W[4], true, p(12.0, 12.0)),
+            cell("PID", None, W[5], true, p(12.0, 18.0)),
+        ],
+    )
 }
 
 /// The guide lines left of a process row: one vertical per ancestor level that
@@ -400,7 +363,7 @@ fn table_row<'a>(
         },
         ..Default::default()
     });
-    column![mouse_area(b).on_right_press(menu), hline(line)].padding(Padding { right: 10.0, ..Padding::ZERO }).into()
+    column![mouse_area(b).on_right_press(menu), parts::hline(line)].padding(Padding { right: 10.0, ..Padding::ZERO }).into()
 }
 
 #[cfg(test)]
@@ -459,13 +422,6 @@ mod tests {
         assert!(is_suspended("TT".chars()));
         assert!(!is_suspended("TS".chars()), "one still runs");
         assert!(!is_suspended("".chars()));
-    }
-
-    #[test]
-    fn header_plate_follows_the_pane_corners() {
-        let r = header_plate(Color::BLACK).border.radius;
-        assert_eq!((r.top_left, r.top_right), (PANE_R, PANE_R), "rounded like the pane at the top");
-        assert_eq!((r.bottom_left, r.bottom_right), (0.0, 0.0), "square where it meets the rows");
     }
 
     #[test]
