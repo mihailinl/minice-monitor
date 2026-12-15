@@ -2,9 +2,9 @@
 //! right-click picker on the header, saved in the settings file), how wide
 //! each is, and the values a row shows and sorts by.
 
-use crate::lang::tr;
 use crate::data::apps::App;
 use crate::data::procs::Process;
+use crate::lang::tr;
 use std::cmp::Ordering;
 
 /// Every column, in the order they appear left to right.

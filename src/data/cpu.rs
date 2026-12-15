@@ -1,8 +1,8 @@
 //! Processor: per-thread load from `/proc/stat`, the core groups derived from
 //! L3 cache size, clock, temperature, load average and uptime.
 
-use crate::lang::tr;
 use super::{Root, text};
+use crate::lang::tr;
 
 /// Jiffies counted by `/proc/stat` for one CPU line.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

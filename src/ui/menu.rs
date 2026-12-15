@@ -5,10 +5,10 @@
 //! 1 px separators, the dangerous actions last in `danger_text`. Priority and
 //! Copy open a second plate beside the first.
 
-use crate::lang::tr;
 use super::{Monitor, Msg, Pick, glyphs};
 use crate::data::kill::{self, Target};
 use crate::data::{Root, priority};
+use crate::lang::tr;
 use iced::widget::{Column, Space, button, container, mouse_area, opaque, pin, row, stack, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Point, Shadow, Size};
 use minice_glass::{Tokens, glyph, motion};

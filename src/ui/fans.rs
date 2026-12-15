@@ -11,11 +11,11 @@
 //! last one, so a picture turns as fast on a 60 Hz screen as on a 260 Hz one. A picture never turns faster than
 //! `MAX_DEG_S`.
 
-use crate::lang::{tr, trf};
 use super::parts::{LABEL, SMALL};
 use super::{Msg, dialog, menu};
 use crate::data::fans::{self, Fan, Kind};
 use crate::format;
+use crate::lang::{tr, trf};
 use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke, path::Arc};
 use iced::widget::{Space, canvas as canvas_widget, column, container, mouse_area, row, text, text_input};
 use iced::{Alignment, Color, Element, Length, Point, Radians, Rectangle, Renderer, Size, Theme, mouse};
@@ -264,7 +264,9 @@ impl Fans {
             }
             items.push(menu::Item::Sep);
         }
-        items.push(menu::act(minice_glass::glyph::EYE, tr("Show empty headers"), menu::Act::Fan(FanAct::ToggleEmpty)).checked(self.show_empty));
+        items.push(
+            menu::act(minice_glass::glyph::EYE, tr("Show empty headers"), menu::Act::Fan(FanAct::ToggleEmpty)).checked(self.show_empty),
+        );
         items
     }
 }
@@ -381,10 +383,20 @@ fn blade(k: f32, turn: f32) -> Path {
     Path::new(|b| {
         b.move_to(at(11.67, 9.62));
         b.quadratic_curve_to(at(11.80, 6.40), at(14.73, 5.23));
-        b.arc(Arc { center: Point::new(12.0 * k, 12.0 * k), radius: 7.3 * k, start_angle: angle(14.73, 5.23), end_angle: angle(18.56, 8.80) });
+        b.arc(Arc {
+            center: Point::new(12.0 * k, 12.0 * k),
+            radius: 7.3 * k,
+            start_angle: angle(14.73, 5.23),
+            end_angle: angle(18.56, 8.80),
+        });
         b.quadratic_curve_to(at(15.20, 8.69), at(13.20, 9.92));
         // counter-clockwise back to the start along the hub
-        b.arc(Arc { center: Point::new(12.0 * k, 12.0 * k), radius: 2.4 * k, start_angle: angle(13.20, 9.92), end_angle: angle(11.67, 9.62) });
+        b.arc(Arc {
+            center: Point::new(12.0 * k, 12.0 * k),
+            radius: 2.4 * k,
+            start_angle: angle(13.20, 9.92),
+            end_angle: angle(11.67, 9.62),
+        });
         b.close();
     })
 }
@@ -561,7 +573,10 @@ pub fn rename_dialog<'a>(t: &Tokens, r: &Rename, label: &str, now: Instant, wind
         });
     let content = column![
         text(tr("Rename")).size(17).font(fonts::SEMIBOLD).color(t.ink),
-        text(trf("The sensor calls it \u{201c}{label}\u{201d}. An empty name goes back to that.", &[("label", label)])).size(14).color(t.muted).line_height(1.5),
+        text(trf("The sensor calls it \u{201c}{label}\u{201d}. An empty name goes back to that.", &[("label", label)]))
+            .size(14)
+            .color(t.muted)
+            .line_height(1.5),
         input,
         row![
             Space::new().width(Length::Fill),
@@ -580,7 +595,18 @@ mod tests {
     use crate::data::fans::CpuSource;
 
     fn fan(key: &str, kind: Kind, rpm: u32) -> Fan {
-        Fan { key: key.into(), hwmon: "hwmon8".into(), label: key.into(), gpu: false, kind, cpu: None, rpm, max: None, coolant_c: None, empty: false }
+        Fan {
+            key: key.into(),
+            hwmon: "hwmon8".into(),
+            label: key.into(),
+            gpu: false,
+            kind,
+            cpu: None,
+            rpm,
+            max: None,
+            coolant_c: None,
+            empty: false,
+        }
     }
 
     #[test]

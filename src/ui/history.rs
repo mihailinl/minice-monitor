@@ -1,12 +1,12 @@
 //! History: CPU, Memory, Network and Disk over the chosen range, ending at "now".
 
-use crate::lang::tr;
 use super::chart::{Chart, Fill, Line};
 use super::parts::{self, LABEL};
 use super::{Monitor, Msg};
 use crate::data::cpu::GroupKind;
 use crate::format;
 use crate::history::{Range, Series};
+use crate::lang::tr;
 use iced::widget::{Space, canvas, column, row, text};
 use iced::{Alignment, Element, Length, Padding};
 use minice_glass::{Tokens, fonts};

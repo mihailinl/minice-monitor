@@ -1,10 +1,10 @@
 //! One process in detail, for its Properties dialog: read once when the
 //! dialog opens, not per tick.
 
-use crate::lang::tr;
 use super::kill::Target;
 use super::procs::{parse_cgroup, parse_cmdline, parse_stat_line};
 use super::{Root, text};
+use crate::lang::tr;
 use std::path::PathBuf;
 
 /// Resident memory split the way `/proc/<pid>/status` reports it, bytes.

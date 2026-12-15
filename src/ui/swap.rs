@@ -2,7 +2,6 @@
 //! in RAM, protect its memory, now or for every launch, and a read-only
 //! summary of the system's swap. The work is in `data::swapctl`.
 
-use crate::lang::{tr, trf};
 use super::dialog::{cancel, frame, pill};
 use super::parts::{self, SMALL};
 use super::{Msg, glyphs};
@@ -10,6 +9,7 @@ use crate::data::Root;
 use crate::data::apps::App;
 use crate::data::swapctl::{self, AppUnit, PROTECT, Report, Settings, SystemSwap};
 use crate::format;
+use crate::lang::{tr, trf};
 use iced::widget::{Column, Space, button, column, container, row, text};
 use iced::{Alignment, Border, Color, Element, Length, Task};
 use minice_glass::{Tokens, fonts, glyph};
@@ -125,7 +125,10 @@ impl SwapDlg {
                         Action::Always => {
                             let dir = swapctl::unit_dir()?;
                             swapctl::apply_always(&dir, &u.unit, &name, s).map(|f| {
-                                trf("Applied, and for every launch ({file}).", &[("file", &f.file_name().unwrap_or_default().to_string_lossy())])
+                                trf(
+                                    "Applied, and for every launch ({file}).",
+                                    &[("file", &f.file_name().unwrap_or_default().to_string_lossy())],
+                                )
                             })
                         }
                         Action::Reset => {
@@ -161,7 +164,8 @@ pub fn use_line(mem: Option<u64>, swap: u64) -> String {
 /// "Swap: not allowed · Protected: 2 GB"
 pub fn limits_line(s: Settings) -> String {
     let swap = if s.keep_in_ram { tr("Swap not allowed") } else { tr("Swap allowed") };
-    let low = if s.protect == 0 { tr("nothing protected").to_string() } else { trf("{size} protected", &[("size", &format::mem(s.protect))]) };
+    let low =
+        if s.protect == 0 { tr("nothing protected").to_string() } else { trf("{size} protected", &[("size", &format::mem(s.protect))]) };
     format!("{swap} · {low}")
 }
 
@@ -175,7 +179,11 @@ pub fn source_line(r: &Report) -> String {
         parts.push(trf("another drop-in Monitor leaves alone: {files}", &[("files", &r.foreign.join(", "))]));
     }
     if parts.is_empty() {
-        parts.push(if r.state.settings() == Settings::default() { tr("Nothing (system defaults)").into() } else { tr("This run only").into() });
+        parts.push(if r.state.settings() == Settings::default() {
+            tr("Nothing (system defaults)").into()
+        } else {
+            tr("This run only").into()
+        });
     }
     let s = parts.join("; ");
     // the first letter up, in any alphabet ("другой файл…" too)
@@ -263,7 +271,9 @@ pub fn view<'a>(t: &Tokens, d: &'a SwapDlg, now: Instant, window_radius: f32) ->
             body = body.push(text(*why).size(13).color(t.muted).line_height(1.5));
         }
         (Ok(_), None) => body = body.push(text(tr("Reading…")).size(13).color(t.muted)),
-        (Ok(_), Some(Err(e))) => body = body.push(text(trf("Could not read its settings: {error}", &[("error", e)])).size(13).color(t.danger_text)),
+        (Ok(_), Some(Err(e))) => {
+            body = body.push(text(trf("Could not read its settings: {error}", &[("error", e)])).size(13).color(t.danger_text))
+        }
         (Ok(_), Some(Ok(r))) => {
             body = body
                 .push(info_row(t, tr("Now"), use_line(r.mem, r.swap.unwrap_or(d.procs_swap))))
@@ -296,7 +306,8 @@ pub fn view<'a>(t: &Tokens, d: &'a SwapDlg, now: Instant, window_radius: f32) ->
                 .padding([0, 8]),
             );
             if !PROTECT.iter().any(|p| p.1 == d.chosen.protect) {
-                body = body.push(text(trf("Now {size} (set elsewhere).", &[("size", &format::mem(d.chosen.protect))])).size(SMALL).color(t.muted));
+                body = body
+                    .push(text(trf("Now {size} (set elsewhere).", &[("size", &format::mem(d.chosen.protect))])).size(SMALL).color(t.muted));
             }
             let (can_now, can_always, can_reset) = d.can();
             let accent = t.accent;
@@ -324,8 +335,8 @@ pub fn view<'a>(t: &Tokens, d: &'a SwapDlg, now: Instant, window_radius: f32) ->
                 .spacing(8)
                 .align_y(Alignment::Center),
             );
-            body =
-                body.push(text(tr("Apply now lasts until the app closes; Always also covers every later launch.")).size(SMALL).color(t.muted));
+            body = body
+                .push(text(tr("Apply now lasts until the app closes; Always also covers every later launch.")).size(SMALL).color(t.muted));
         }
     }
     if let Some(n) = &d.note {
@@ -349,13 +360,20 @@ pub fn view<'a>(t: &Tokens, d: &'a SwapDlg, now: Instant, window_radius: f32) ->
     sys = sys.push(
         row![
             text(format!("vm.swappiness {swappiness}")).size(SMALL).color(t.muted),
-            text(trf("Change (needs root): {command}", &[("command", swapctl::SWAPPINESS_HINT)])).size(SMALL).font(parts::mono()).color(t.muted),
+            text(trf("Change (needs root): {command}", &[("command", swapctl::SWAPPINESS_HINT)]))
+                .size(SMALL)
+                .font(parts::mono())
+                .color(t.muted),
         ]
         .spacing(12),
     );
     if !d.system.devices.is_empty() {
-        sys = sys
-            .push(text(trf("Device priority (needs root): {command}", &[("command", swapctl::PRIORITY_HINT)])).size(SMALL).font(parts::mono()).color(t.muted));
+        sys = sys.push(
+            text(trf("Device priority (needs root): {command}", &[("command", swapctl::PRIORITY_HINT)]))
+                .size(SMALL)
+                .font(parts::mono())
+                .color(t.muted),
+        );
     }
     body = body.push(rule(t)).push(sys);
     body = body.push(row![Space::new().width(Length::Fill), cancel(t, tr("Close"), Msg::Swap(SwapMsg::Close))]);

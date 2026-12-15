@@ -1,6 +1,5 @@
 //! Overview (handoff v7 §5): four columns. CPU (three wide) and Memory; GPU, Network, Fans, Top processes.
 
-use crate::lang::{tr, trf};
 use super::bars::Bars;
 use super::chart::{Chart, Fill, Line};
 use super::parts::{self, LABEL, SMALL};
@@ -8,6 +7,7 @@ use super::{Monitor, Msg, Tab, glyphs};
 use crate::data::cpu::GroupKind;
 use crate::format;
 use crate::history::Series;
+use crate::lang::{tr, trf};
 use iced::widget::{Space, button, canvas, column, container, row, text};
 use iced::{Alignment, Border, Color, Element, Length, Padding};
 use minice_glass::{Tokens, fonts};
@@ -61,12 +61,12 @@ fn cpu<'a>(m: &'a Monitor, t: &Tokens, s: &crate::data::sampler::Snapshot) -> El
         sub.push(format!("{temp:.0} °C"));
     }
     // clock · temperature, and under it the CPU's cooling: radiator fans · pump (air: the CPU fan alone)
-    let mut right = column![parts::big(t, format::pct(c.total)), text(sub.join(" · ")).size(SMALL).color(t.muted)].spacing(2).align_x(Alignment::End);
+    let mut right =
+        column![parts::big(t, format::pct(c.total)), text(sub.join(" · ")).size(SMALL).color(t.muted)].spacing(2).align_x(Alignment::End);
     if let Some(cooling) = super::fans::cpu_line(&m.fans, t, &s.fans, m.moving()) {
         right = right.push(cooling);
     }
-    let head = row![parts::heading(t, tr("CPU"), c.model.to_string()), right]
-    .spacing(12);
+    let head = row![parts::heading(t, tr("CPU"), c.model.to_string()), right].spacing(12);
     let chart = spark(m, t, vec![(&m.hist.cpu, t.accent, 1.8, false, Fill::Fade(0.34))], 1.0, 112.0);
 
     let mut groups = row![].spacing(28).align_y(Alignment::End);
@@ -120,7 +120,9 @@ fn memory<'a>(m: &'a Monitor, t: &Tokens, s: &crate::data::sampler::Snapshot) ->
         parts::heading(t, tr("Memory"), s.ram_label.to_string()),
         column![
             parts::big(t, format::pct(mem.used_fraction())),
-            text(trf("{used} of {total} GB", &[("used", &format::gb(mem.apps)), ("total", &format::gb(mem.total))])).size(SMALL).color(t.muted)
+            text(trf("{used} of {total} GB", &[("used", &format::gb(mem.apps)), ("total", &format::gb(mem.total))]))
+                .size(SMALL)
+                .color(t.muted)
         ]
         .spacing(2)
         .align_x(Alignment::End)
@@ -133,9 +135,12 @@ fn memory<'a>(m: &'a Monitor, t: &Tokens, s: &crate::data::sampler::Snapshot) ->
             .spacing(8)
             .align_y(Alignment::Center)
     };
-    let legend =
-        column![legend_row(t.accent, tr("Apps"), mem.apps), legend_row(soft, tr("Cache"), mem.cache), legend_row(t.track, tr("Free"), mem.free)]
-            .spacing(6);
+    let legend = column![
+        legend_row(t.accent, tr("Apps"), mem.apps),
+        legend_row(soft, tr("Cache"), mem.cache),
+        legend_row(t.track, tr("Free"), mem.free)
+    ]
+    .spacing(6);
     let chart = spark(m, t, vec![(&m.hist.mem, t.accent, 1.8, false, Fill::Fade(0.3))], mem.total as f32, 76.0);
     let foot: Element<'a, Msg> = match (s.zram, mem.swap_total) {
         (Some(z), _) => row![
@@ -145,7 +150,9 @@ fn memory<'a>(m: &'a Monitor, t: &Tokens, s: &crate::data::sampler::Snapshot) ->
         .into(),
         (None, total) if total > 0 => row![
             text(tr("Swap")).size(SMALL).color(t.muted).width(Length::Fill),
-            text(trf("{used} of {total}", &[("used", &format::mem(mem.swap_used)), ("total", &format::mem(total))])).size(SMALL).color(t.ink)
+            text(trf("{used} of {total}", &[("used", &format::mem(mem.swap_used)), ("total", &format::mem(total))]))
+                .size(SMALL)
+                .color(t.ink)
         ]
         .into(),
         _ => Space::new().into(),
@@ -170,14 +177,17 @@ fn memory<'a>(m: &'a Monitor, t: &Tokens, s: &crate::data::sampler::Snapshot) ->
 fn gpu<'a>(m: &'a Monitor, t: &Tokens, s: &crate::data::sampler::Snapshot) -> Option<Element<'a, Msg>> {
     let g = s.gpu.as_ref()?;
     let r = &g.reading;
-    let head = row![parts::heading(t, tr("GPU"), g.name.to_string()), parts::big(t, r.busy.map(format::pct).unwrap_or_default())].spacing(12);
+    let head =
+        row![parts::heading(t, tr("GPU"), g.name.to_string()), parts::big(t, r.busy.map(format::pct).unwrap_or_default())].spacing(12);
     let chart = spark(m, t, vec![(&m.hist.gpu, t.accent, 1.8, false, Fill::Fade(0.3))], 1.0, 100.0);
     let mut foot = column![].spacing(8);
     if let (Some(used), Some(total)) = (r.vram_used, r.vram_total) {
         foot = foot
             .push(row![
                 text(tr("VRAM")).size(LABEL).color(t.muted).width(Length::Fill),
-                text(trf("{used} of {total} GB", &[("used", &format::gb(used)), ("total", &format::gb_total(total))])).size(LABEL).color(t.ink)
+                text(trf("{used} of {total} GB", &[("used", &format::gb(used)), ("total", &format::gb_total(total))]))
+                    .size(LABEL)
+                    .color(t.ink)
             ])
             .push(parts::bar(t.track, 6.0, 3.0, &[(m.eased(&m.vram), t.accent)]));
     }

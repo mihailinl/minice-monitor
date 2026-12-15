@@ -1,7 +1,7 @@
 //! Small pieces every tab uses: the tab capsule, cards, tiles, plates.
 
-use crate::lang::tr;
 use super::{Msg, Tab};
+use crate::lang::tr;
 use iced::widget::{Space, button, container, row, text};
 use iced::{Alignment, Background, Border, Color, Element, Font, Length, Shadow, Vector};
 use minice_glass::{Tokens, fonts, glyph, titlebar};

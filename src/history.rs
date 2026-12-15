@@ -1,8 +1,8 @@
 //! The last 30 minutes of one-per-second samples, and the bucketing the
 //! charts use: 1 min = 60 points of 1 s, 5 min = 100 of 3 s, 30 min = 180 of 10 s.
 
-use crate::lang::tr;
 use crate::data::sampler::Snapshot;
+use crate::lang::tr;
 use std::collections::VecDeque;
 
 pub const KEEP: usize = 30 * 60;

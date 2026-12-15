@@ -2,11 +2,11 @@
 //! Properties. Both share the scrim and the card (menu plate, radius 22,
 //! the deep shadow), and slide 8 px up while they fade in.
 
-use crate::lang::{fill, tr, trf, trk, trn};
 use super::parts::{self, SMALL};
 use super::{Ending, Msg, Phase, glyphs};
 use crate::data::details::{self, Details};
 use crate::format;
+use crate::lang::{fill, tr, trf, trk, trn};
 use iced::widget::{Column, Space, button, column, container, mouse_area, row, scrollable, text};
 use iced::{Alignment, Border, Color, Element, Length, Padding};
 use minice_glass::{Tokens, fonts};
@@ -139,7 +139,10 @@ pub fn stop_service<'a>(
     let brighter = Color { r: (danger.r * 1.08).min(1.0), g: (danger.g * 1.08).min(1.0), b: (danger.b * 1.08).min(1.0), ..danger };
     let content = column![
         text(trf("Stop {name}?", &[("name", &s.title())])).size(17).font(fonts::SEMIBOLD).color(t.ink),
-        text(trf("Apps that use {name} may stop working until it starts again.", &[("name", &s.name)])).size(14).color(t.muted).line_height(1.5),
+        text(trf("Apps that use {name} may stop working until it starts again.", &[("name", &s.name)]))
+            .size(14)
+            .color(t.muted)
+            .line_height(1.5),
         row![
             Space::new().width(Length::Fill),
             cancel(t, tr("Cancel"), Msg::Cancel),
@@ -189,7 +192,13 @@ pub fn property_rows(p: &Props, now_secs: u64) -> Vec<(&'static str, String)> {
         (trk!("Priority"), format!("{} (nice {})", tr(level), d.nice)),
     ];
     if let Some((n, mem)) = p.group {
-        rows.insert(0, (trk!("App"), fill(&trn("{n} process · {total} in all|{n} processes · {total} in all", n as u64), &[("total", &format::mem(mem))])));
+        rows.insert(
+            0,
+            (
+                trk!("App"),
+                fill(&trn("{n} process · {total} in all|{n} processes · {total} in all", n as u64), &[("total", &format::mem(mem))]),
+            ),
+        );
     }
     rows
 }

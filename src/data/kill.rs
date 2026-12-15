@@ -4,9 +4,9 @@
 //! pidfd is opened first, then the start time is checked, so a pid that was
 //! reused by an unrelated process after the sample is never signalled.
 
-use crate::lang::tr;
 use super::procs::{Process, parse_stat_line};
 use super::{Root, text};
+use crate::lang::tr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Target {

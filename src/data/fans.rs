@@ -3,8 +3,8 @@
 //! loaded) and graphics cards (amdgpu reports one fan). A sensor is a fan or a water cooler's pump (`Kind`): a pump is
 //! detected from its label or from the board's header table, and the user can say otherwise (`resolve`).
 
-use crate::lang::{tr, trf, trk};
 use super::{Root, text};
+use crate::lang::{tr, trf, trk};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -296,14 +296,7 @@ mod tests {
         let keys: Vec<&str> = s.iter().map(|s| &*s.key).collect();
         assert_eq!(
             keys,
-            [
-                "nct6799.fan1",
-                "nct6799.fan2",
-                "nct6799.fan3",
-                "nct6799.fan4",
-                "nct6799.fan10",
-                "amdgpu.0000:03:00.0.fan1"
-            ],
+            ["nct6799.fan1", "nct6799.fan2", "nct6799.fan3", "nct6799.fan4", "nct6799.fan10", "amdgpu.0000:03:00.0.fan1"],
             "by chip and fan number (10 after 4), the card last; no device link: the chip's name only"
         );
         let labels: Vec<&str> = s.iter().map(|s| &*s.label).collect();
@@ -362,7 +355,18 @@ mod tests {
     }
 
     fn fan(key: &str, kind: Kind, cpu: Option<CpuSource>) -> Fan {
-        Fan { key: key.into(), hwmon: "hwmon8".into(), label: key.into(), gpu: false, kind, cpu, rpm: 1000, max: None, coolant_c: None, empty: false }
+        Fan {
+            key: key.into(),
+            hwmon: "hwmon8".into(),
+            label: key.into(),
+            gpu: false,
+            kind,
+            cpu,
+            rpm: 1000,
+            max: None,
+            coolant_c: None,
+            empty: false,
+        }
     }
 
     #[test]
@@ -403,20 +407,41 @@ mod tests {
     #[test]
     fn an_aio_chip_gives_a_pump_with_its_coolant() {
         let t = Tree::new("aio");
-        t.file("sys/class/hwmon/hwmon4/name", "kraken3
-")
-            .file("sys/class/hwmon/hwmon4/fan1_input", "2100
-")
-            .file("sys/class/hwmon/hwmon4/fan1_label", "Pump speed
-")
-            .file("sys/class/hwmon/hwmon4/fan2_input", "0
-")
-            .file("sys/class/hwmon/hwmon4/fan2_label", "Fan speed
-")
-            .file("sys/class/hwmon/hwmon4/temp1_input", "31500
-")
-            .file("sys/class/hwmon/hwmon4/temp1_label", "Coolant temp
-");
+        t.file(
+            "sys/class/hwmon/hwmon4/name",
+            "kraken3
+",
+        )
+        .file(
+            "sys/class/hwmon/hwmon4/fan1_input",
+            "2100
+",
+        )
+        .file(
+            "sys/class/hwmon/hwmon4/fan1_label",
+            "Pump speed
+",
+        )
+        .file(
+            "sys/class/hwmon/hwmon4/fan2_input",
+            "0
+",
+        )
+        .file(
+            "sys/class/hwmon/hwmon4/fan2_label",
+            "Fan speed
+",
+        )
+        .file(
+            "sys/class/hwmon/hwmon4/temp1_input",
+            "31500
+",
+        )
+        .file(
+            "sys/class/hwmon/hwmon4/temp1_label",
+            "Coolant temp
+",
+        );
         let s = find(&t.root());
         assert_eq!(s.iter().map(|s| s.kind).collect::<Vec<_>>(), [Kind::Pump, Kind::Fan]);
         let fans = read(&s);
@@ -429,12 +454,21 @@ mod tests {
     #[test]
     fn a_pump_without_a_label_is_called_pump() {
         let t = Tree::new("boardpump");
-        t.file("sys/class/hwmon/hwmon9/name", "nct6799
-")
-            .file("sys/class/hwmon/hwmon9/fan2_input", "0
-")
-            .file("sys/class/hwmon/hwmon9/fan2_label", "AIO_PUMP
-");
+        t.file(
+            "sys/class/hwmon/hwmon9/name",
+            "nct6799
+",
+        )
+        .file(
+            "sys/class/hwmon/hwmon9/fan2_input",
+            "0
+",
+        )
+        .file(
+            "sys/class/hwmon/hwmon9/fan2_label",
+            "AIO_PUMP
+",
+        );
         let s = find(&t.root());
         assert_eq!((s[0].kind, &*s[0].label), (Kind::Pump, "AIO_PUMP"));
         assert!(!mark_empty(read(&s), &mut HashSet::new())[0].empty, "a pump reading 0 from the start is shown (a fault)");

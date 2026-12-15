@@ -15,9 +15,9 @@
 //! whose first line is [`HEADER`]. Any other drop-in (one written by hand,
 //! like a `50-no-swap.conf`) is shown, never touched.
 
-use crate::lang::{tr, trf, trk};
 use super::apps::{App, Key};
 use super::{Root, text};
+use crate::lang::{tr, trf, trk};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -25,8 +25,13 @@ pub const OWN_FILE: &str = "50-minice-monitor.conf";
 pub const HEADER: &str = "# Written by Minice Monitor (Memory & swap).";
 
 /// "Protect memory" choices: (label, bytes, systemd value).
-pub const PROTECT: [(&str, u64, &str); 5] =
-    [(trk!("Off"), 0, "0"), (trk!("512 MB"), 512 << 20, "512M"), (trk!("1 GB"), 1 << 30, "1G"), (trk!("2 GB"), 2 << 30, "2G"), (trk!("4 GB"), 4 << 30, "4G")];
+pub const PROTECT: [(&str, u64, &str); 5] = [
+    (trk!("Off"), 0, "0"),
+    (trk!("512 MB"), 512 << 20, "512M"),
+    (trk!("1 GB"), 1 << 30, "1G"),
+    (trk!("2 GB"), 2 << 30, "2G"),
+    (trk!("4 GB"), 4 << 30, "4G"),
+];
 
 // ---------------------------------------------------------------------------
 // The system's swap (read-only: changing it needs root).
@@ -430,10 +435,13 @@ pub fn apply_always(unit_dir: &Path, unit: &str, name: &str, s: Settings) -> Res
     {
         return Err(trf("{file} was not written by Monitor: it is left as it is", &[("file", &file.display().to_string())]));
     }
-    std::fs::create_dir_all(&dir).map_err(|e| trf("Could not create {file}: {error}", &[("file", &dir.display().to_string()), ("error", &e.to_string())]))?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| trf("Could not create {file}: {error}", &[("file", &dir.display().to_string()), ("error", &e.to_string())]))?;
     let tmp = dir.join(format!(".{OWN_FILE}.tmp"));
-    std::fs::write(&tmp, dropin_text(name, &dir_name, s)).map_err(|e| trf("Could not write {file}: {error}", &[("file", &file.display().to_string()), ("error", &e.to_string())]))?;
-    std::fs::rename(&tmp, &file).map_err(|e| trf("Could not write {file}: {error}", &[("file", &file.display().to_string()), ("error", &e.to_string())]))?;
+    std::fs::write(&tmp, dropin_text(name, &dir_name, s))
+        .map_err(|e| trf("Could not write {file}: {error}", &[("file", &file.display().to_string()), ("error", &e.to_string())]))?;
+    std::fs::rename(&tmp, &file)
+        .map_err(|e| trf("Could not write {file}: {error}", &[("file", &file.display().to_string()), ("error", &e.to_string())]))?;
     systemctl(&["daemon-reload"])?;
     Ok(file)
 }
@@ -455,7 +463,8 @@ pub fn reset(unit_dir: &Path, unit: &str) -> Result<(), String> {
         if !is_ours(&text) {
             return Err(trf("{file} was not written by Monitor: it is left as it is", &[("file", &file.display().to_string())]));
         }
-        std::fs::remove_file(&file).map_err(|e| trf("Could not remove {file}: {error}", &[("file", &file.display().to_string()), ("error", &e.to_string())]))?;
+        std::fs::remove_file(&file)
+            .map_err(|e| trf("Could not remove {file}: {error}", &[("file", &file.display().to_string()), ("error", &e.to_string())]))?;
         if let Some(dir) = file.parent() {
             let _ = std::fs::remove_dir(dir); // only when empty
         }

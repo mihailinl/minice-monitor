@@ -4,12 +4,12 @@
 //! find its process. Stop asks first; the session's own services (the bus,
 //! the compositor) are never stopped from here.
 
-use crate::lang::{tr, trf, trn};
 use super::menu::{self, Act, Item, SvcAct, act};
 use super::parts::{self, LABEL, SMALL};
 use super::{Monitor, Msg, glyphs};
 use crate::data::services::{Service, Startup, Status};
 use crate::format;
+use crate::lang::{tr, trf, trn};
 use iced::widget::{button, column, container, mouse_area, row, text};
 use iced::{Alignment, Border, Color, Element, Length, Padding, Point};
 use minice_glass::{Tokens, fonts, glyph};

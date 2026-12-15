@@ -17,12 +17,12 @@ mod processes;
 mod services;
 mod swap;
 
-use crate::lang::{tr, trf, trk};
 use crate::data::apps::{App, Key};
 use crate::data::kill::{self, Target};
 use crate::data::sampler::{self, BACKGROUND, DEMAND, Demand, Snapshot};
 use crate::data::{Root, desktop::Index};
 use crate::history::{History, Range};
+use crate::lang::{tr, trf, trk};
 use iced::widget::{column, container, stack};
 use iced::{Color, Element, Event, Length, Point, Size, Subscription, Task, window};
 use minice_glass::motion::{self, Tween};
@@ -1282,6 +1282,10 @@ mod motion_tests {
         assert_eq!(pace_of(Moving { history: Some(Range::Min1), ..Default::default() }), Some(Pace::Display));
         assert_eq!(pace_of(Moving { history: Some(Range::Min5), ..Default::default() }), Some(Pace::Every(60)));
         assert_eq!(pace_of(Moving { history: Some(Range::Min30), ..Default::default() }), Some(Pace::Every(250)));
-        assert_eq!(pace_of(Moving { history: Some(Range::Min30), transition: true, ..Default::default() }), Some(Pace::Display), "a menu opening over a slow chart");
+        assert_eq!(
+            pace_of(Moving { history: Some(Range::Min30), transition: true, ..Default::default() }),
+            Some(Pace::Display),
+            "a menu opening over a slow chart"
+        );
     }
 }

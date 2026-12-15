@@ -1,8 +1,8 @@
 //! Graphics cards through DRM sysfs and their hwmon. A card that reports no
 //! load and no memory is left out, so the UI hides it instead of showing zeros.
 
-use crate::lang::tr;
 use super::{Root, text};
+use crate::lang::tr;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq)]

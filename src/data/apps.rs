@@ -10,9 +10,9 @@
 //! Inside an app, processes form a tree by parent pid; a process whose parent
 //! is outside the app is one of its roots.
 
-use crate::lang::tr;
 use super::desktop::Index;
 use super::procs::Process;
+use crate::lang::tr;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 

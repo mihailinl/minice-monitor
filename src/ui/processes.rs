@@ -1,6 +1,5 @@
 //! Processes: apps with their process trees, search, sort, End task.
 
-use crate::lang::{fill, plural_form, tr, trf};
 use super::columns::{self, Cells, Col};
 use super::parts::{self, LABEL, SMALL};
 use super::{Monitor, Msg, Pick, Sort, glyphs};
@@ -8,6 +7,7 @@ use crate::data::apps::{self, App, Key};
 use crate::data::kill::Target;
 use crate::data::procs::Process;
 use crate::format;
+use crate::lang::{fill, plural_form, tr, trf};
 use iced::widget::{Space, button, canvas, column, container, mouse_area, row, text, text_input};
 use iced::{Alignment, Border, Color, Element, Length, Padding, Point, Rectangle, Renderer, Theme, mouse};
 use minice_glass::{Tokens, fonts};
@@ -169,7 +169,13 @@ pub fn view(m: &Monitor) -> Element<'_, Msg> {
     let s = m.snap.as_deref();
     let paused: Element<'_, Msg> = if m.freeze.held() { parts::paused(t) } else { Space::new().into() };
     let status = row![
-        text(format!("{} · {}", trf("{n} shown", &[("n", &shown.to_string())]), fill(plural_form("{n} process|{n} processes", total as u64), &[("n", &format::count(total as u64))]))).size(SMALL).color(t.muted),
+        text(format!(
+            "{} · {}",
+            trf("{n} shown", &[("n", &shown.to_string())]),
+            fill(plural_form("{n} process|{n} processes", total as u64), &[("n", &format::count(total as u64))])
+        ))
+        .size(SMALL)
+        .color(t.muted),
         paused,
         Space::new().width(Length::Fill),
         text(format!("{} {}", tr("CPU"), s.map(|s| format::pct(s.cpu.total)).unwrap_or_default())).size(SMALL).color(t.muted),
