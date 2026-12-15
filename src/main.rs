@@ -2,6 +2,7 @@ mod config;
 mod data;
 mod format;
 mod history;
+mod lang;
 mod single;
 mod ui;
 

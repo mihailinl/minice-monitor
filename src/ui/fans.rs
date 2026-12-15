@@ -11,6 +11,7 @@
 //! last one, so a picture turns as fast on a 60 Hz screen as on a 260 Hz one. A picture never turns faster than
 //! `MAX_DEG_S`.
 
+use crate::lang::{tr, trf};
 use super::parts::{LABEL, SMALL};
 use super::{Msg, dialog, menu};
 use crate::data::fans::{self, Fan, Kind};
@@ -250,20 +251,20 @@ impl Fans {
     pub fn menu_items(&self, target: Option<&Fan>, all: &[Fan]) -> Vec<menu::Item> {
         let mut items = Vec::new();
         if let Some(f) = target {
-            items.push(menu::act(minice_glass::glyph::RENAME, "Rename…", menu::Act::Fan(FanAct::Rename)));
+            items.push(menu::act(minice_glass::glyph::RENAME, tr("Rename…"), menu::Act::Fan(FanAct::Rename)));
             if !f.gpu {
                 match self.kind(f) {
                     Kind::Fan => {
                         let is_cpu = self.cpu(all).is_some_and(|c| c.key == f.key);
-                        items.push(menu::act(super::glyphs::CPU, "Use as CPU fan", menu::Act::Fan(FanAct::UseAsCpu)).checked(is_cpu));
-                        items.push(menu::act(super::glyphs::DROP, "Show as pump", menu::Act::Fan(FanAct::ShowAsPump)));
+                        items.push(menu::act(super::glyphs::CPU, tr("Use as CPU fan"), menu::Act::Fan(FanAct::UseAsCpu)).checked(is_cpu));
+                        items.push(menu::act(super::glyphs::DROP, tr("Show as pump"), menu::Act::Fan(FanAct::ShowAsPump)));
                     }
-                    Kind::Pump => items.push(menu::act(super::glyphs::FAN, "Show as fan", menu::Act::Fan(FanAct::ShowAsFan))),
+                    Kind::Pump => items.push(menu::act(super::glyphs::FAN, tr("Show as fan"), menu::Act::Fan(FanAct::ShowAsFan))),
                 }
             }
             items.push(menu::Item::Sep);
         }
-        items.push(menu::act(minice_glass::glyph::EYE, "Show empty headers", menu::Act::Fan(FanAct::ToggleEmpty)).checked(self.show_empty));
+        items.push(menu::act(minice_glass::glyph::EYE, tr("Show empty headers"), menu::Act::Fan(FanAct::ToggleEmpty)).checked(self.show_empty));
         items
     }
 }
@@ -278,7 +279,7 @@ fn degrees_per_s(rpm: u32, kind: Kind) -> f32 {
 
 /// "1,250 RPM".
 pub fn rpm(r: u32) -> String {
-    format!("{} RPM", format::count(r as u64))
+    trf("{n} RPM", &[("n", &format::count(r as u64))])
 }
 
 /// The disc under the blades: 5–17 %, higher for a faster fan (it reads as motion blur); none when stopped.
@@ -418,8 +419,8 @@ fn picture<'a>(fans: &Fans, t: &Tokens, f: &Fan, size: f32, _moving: bool) -> El
 pub fn cpu_line<'a>(fans: &Fans, t: &Tokens, all: &[Fan], moving: bool) -> Option<Element<'a, Msg>> {
     let item = |f: &Fan| -> Element<'a, Msg> {
         let value = match (fans.kind(f), f.rpm) {
-            (Kind::Pump, 0) => text("Stopped").size(SMALL).color(t.danger_text),
-            (Kind::Fan, 0) => text("Stopped").size(SMALL).color(t.muted),
+            (Kind::Pump, 0) => text(tr("Stopped")).size(SMALL).color(t.danger_text),
+            (Kind::Fan, 0) => text(tr("Stopped")).size(SMALL).color(t.muted),
             (_, r) => text(rpm(r)).size(SMALL).color(t.ink),
         };
         row![picture(fans, t, f, 15.0, moving), value].spacing(5).align_y(Alignment::Center).into()
@@ -441,7 +442,7 @@ pub fn cpu_line<'a>(fans: &Fans, t: &Tokens, all: &[Fan], moving: bool) -> Optio
 /// The GPU card's fan: 14 px and its RPM, or "Stopped" with a still, muted fan (cards stop their fans at low load).
 pub fn gpu_line<'a>(fans: &Fans, t: &Tokens, all: &[Fan], hwmon: Option<&str>, moving: bool) -> Option<Element<'a, Msg>> {
     let f = all.iter().find(|f| f.gpu && Some(&*f.hwmon) == hwmon)?;
-    let label = if f.rpm == 0 { "Stopped".to_string() } else { rpm(f.rpm) };
+    let label = if f.rpm == 0 { tr("Stopped").to_string() } else { rpm(f.rpm) };
     Some(row![picture(fans, t, f, 14.0, moving), text(label).size(SMALL).color(t.muted)].spacing(5).align_y(Alignment::Center).into())
 }
 
@@ -452,7 +453,7 @@ pub fn spinning(fans: &Fans, rows: &[&Fan]) -> Option<String> {
     if all.is_empty() {
         return None;
     }
-    Some(format!("{} of {} spinning", all.iter().filter(|f| f.rpm > 0).count(), all.len()))
+    Some(trf("{n} of {total} spinning", &[("n", &all.iter().filter(|f| f.rpm > 0).count().to_string()), ("total", &all.len().to_string())]))
 }
 
 /// The Cooling card: header ("Cooling", the name line, a 44 px pump turning at the pump's speed, or a fan when there
@@ -464,19 +465,19 @@ pub fn card<'a>(fans: &Fans, t: &Tokens, all: &[Fan], moving: bool) -> Element<'
         None => canvas_widget(Picture { kind: Kind::Fan, angle: 0.0, color: t.muted, disc: 0.0 }).width(44).height(44).into(),
     };
     let (title, alarm, hint) = if all.is_empty() {
-        ("No fan sensors".to_string(), false, Some("The board's sensor driver is not loaded (sensors-detect finds it)."))
+        (tr("No fan sensors").to_string(), false, Some(tr("The board's sensor driver is not loaded (sensors-detect finds it).")))
     } else if fans.stopped_pump(all).is_some() {
-        ("Pump stopped".to_string(), true, None)
+        (tr("Pump stopped").to_string(), true, None)
     } else if let Some(c) = fans.pump(all).and_then(|p| p.coolant_c) {
-        (format!("Liquid {c:.1} °C"), false, None)
+        (trf("Liquid {t} °C", &[("t", &crate::lang::decimal(format!("{c:.1}")))]), false, None)
     } else if all.iter().all(|f| f.gpu) {
-        (spinning(fans, &rows).unwrap_or_default(), false, Some("Board fans need its sensor driver (sensors-detect finds it)."))
+        (spinning(fans, &rows).unwrap_or_default(), false, Some(tr("Board fans need its sensor driver (sensors-detect finds it).")))
     } else {
-        (spinning(fans, &rows).unwrap_or_else(|| "Pump only".into()), false, None)
+        (spinning(fans, &rows).unwrap_or_else(|| tr("Pump only").into()), false, None)
     };
     let head = row![
         column![
-            text("Cooling").size(LABEL).color(t.muted),
+            text(tr("Cooling")).size(LABEL).color(t.muted),
             text(title).size(15).font(fonts::MEDIUM).color(if alarm { t.danger_text } else { t.ink })
         ]
         .spacing(2)
@@ -512,9 +513,9 @@ fn fan_row<'a>(fans: &Fans, t: &Tokens, f: &Fan, moving: bool) -> Element<'a, Ms
     let stopped = f.rpm == 0;
     let value = match (kind, stopped) {
         // nothing plugged in (shown on request): not a stopped fan
-        _ if f.empty => text("Not connected").size(LABEL).color(t.muted),
-        (Kind::Pump, true) => text("Stopped").size(LABEL).color(t.danger_text),
-        (Kind::Fan, true) => text("Stopped").size(LABEL).color(t.muted),
+        _ if f.empty => text(tr("Not connected")).size(LABEL).color(t.muted),
+        (Kind::Pump, true) => text(tr("Stopped")).size(LABEL).color(t.danger_text),
+        (Kind::Fan, true) => text(tr("Stopped")).size(LABEL).color(t.muted),
         (Kind::Pump, false) => {
             let v = match f.coolant_c {
                 Some(c) => format!("{c:.0} °C · {}", rpm(f.rpm)),
@@ -559,13 +560,13 @@ pub fn rename_dialog<'a>(t: &Tokens, r: &Rename, label: &str, now: Instant, wind
             selection: Color { a: 0.3, ..ink },
         });
     let content = column![
-        text("Rename").size(17).font(fonts::SEMIBOLD).color(t.ink),
-        text(format!("The sensor calls it \u{201c}{label}\u{201d}. An empty name goes back to that.")).size(14).color(t.muted).line_height(1.5),
+        text(tr("Rename")).size(17).font(fonts::SEMIBOLD).color(t.ink),
+        text(trf("The sensor calls it \u{201c}{label}\u{201d}. An empty name goes back to that.", &[("label", label)])).size(14).color(t.muted).line_height(1.5),
         input,
         row![
             Space::new().width(Length::Fill),
-            dialog::cancel(t, "Cancel", Msg::Fan(FanMsg::Cancel)),
-            dialog::pill("Rename", t.on_accent, t.accent, t.accent_at(0.9), Some(Msg::Fan(FanMsg::Submit)), true)
+            dialog::cancel(t, tr("Cancel"), Msg::Fan(FanMsg::Cancel)),
+            dialog::pill(tr("Rename"), t.on_accent, t.accent, t.accent_at(0.9), Some(Msg::Fan(FanMsg::Submit)), true)
         ]
         .spacing(8)
     ]

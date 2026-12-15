@@ -1,6 +1,7 @@
 //! One process in detail, for its Properties dialog: read once when the
 //! dialog opens, not per tick.
 
+use crate::lang::tr;
 use super::kill::Target;
 use super::procs::{parse_cgroup, parse_cmdline, parse_stat_line};
 use super::{Root, text};
@@ -104,12 +105,12 @@ pub fn read(root: &Root, t: Target, clk_tck: f64) -> Option<Details> {
 /// What the `stat` state letter means, in words.
 pub fn state_word(c: char) -> &'static str {
     match c {
-        'R' => "Running",
-        'S' | 'I' => "Sleeping",
-        'D' => "Waiting for the disk",
-        'T' | 't' => "Suspended",
-        'Z' => "Ended (zombie)",
-        _ => "Unknown",
+        'R' => tr("Running"),
+        'S' | 'I' => tr("Sleeping"),
+        'D' => tr("Waiting for the disk"),
+        'T' | 't' => tr("Suspended"),
+        'Z' => tr("Ended (zombie)"),
+        _ => tr("Unknown"),
     }
 }
 

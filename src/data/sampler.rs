@@ -221,9 +221,10 @@ impl Sampler {
             .ram_label
             .get_or_insert_with(|| {
                 let gb = mem::installed_gb(memory.total);
+                let gb_unit = crate::format::unit(3);
                 match self.ram_kind {
-                    Some(k) => format!("{gb} GB {k}").into(),
-                    None => format!("{gb} GB").into(),
+                    Some(k) => format!("{gb} {gb_unit} {k}").into(),
+                    None => format!("{gb} {gb_unit}").into(),
                 }
             })
             .clone();

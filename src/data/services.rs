@@ -8,6 +8,7 @@
 //! or test sessions). The private socket (`systemd/private`) is not used:
 //! zbus 5.19 panics on its peer-to-peer messages.
 
+use crate::lang::tr;
 use zbus::blocking::Connection;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
@@ -44,12 +45,12 @@ impl Status {
 
     pub fn label(self) -> &'static str {
         match self {
-            Status::Failed => "Failed",
-            Status::Running => "Running",
-            Status::Starting => "Starting",
-            Status::Stopping => "Stopping",
-            Status::Done => "Done",
-            Status::Stopped => "Stopped",
+            Status::Failed => tr("Failed"),
+            Status::Running => tr("Running"),
+            Status::Starting => tr("Starting"),
+            Status::Stopping => tr("Stopping"),
+            Status::Done => tr("Done"),
+            Status::Stopped => tr("Stopped"),
         }
     }
 
@@ -88,11 +89,11 @@ impl Startup {
 
     pub fn label(self) -> &'static str {
         match self {
-            Startup::Enabled => "At login",
-            Startup::Disabled => "Off",
-            Startup::Static => "When needed",
-            Startup::Autostart => "Autostart",
-            Startup::Masked => "Blocked",
+            Startup::Enabled => tr("At login"),
+            Startup::Disabled => tr("Off"),
+            Startup::Static => tr("When needed"),
+            Startup::Autostart => tr("Autostart"),
+            Startup::Masked => tr("Blocked"),
             Startup::Transient => "—",
         }
     }

@@ -4,6 +4,7 @@
 //! find its process. Stop asks first; the session's own services (the bus,
 //! the compositor) are never stopped from here.
 
+use crate::lang::{tr, trf, trn};
 use super::menu::{self, Act, Item, SvcAct, act};
 use super::parts::{self, LABEL, SMALL};
 use super::{Monitor, Msg, glyphs};
@@ -30,22 +31,22 @@ impl SvcMenu {
     pub fn items(&self) -> Vec<Item> {
         let s = &self.service;
         let critical = s.session_critical();
-        let hint = if critical { "Session" } else { "" };
+        let hint = if critical { tr("Session") } else { "" };
         let mut v = Vec::new();
         if s.status.active() {
-            v.push(act(glyphs::END, "Stop", Act::Service(SvcAct::Stop)).hint(hint).enabled(!critical));
-            v.push(act(glyphs::RESTART, "Restart", Act::Service(SvcAct::Restart)).hint(hint).enabled(!critical));
+            v.push(act(glyphs::END, tr("Stop"), Act::Service(SvcAct::Stop)).hint(hint).enabled(!critical));
+            v.push(act(glyphs::RESTART, tr("Restart"), Act::Service(SvcAct::Restart)).hint(hint).enabled(!critical));
         } else {
-            v.push(act(glyph::PLAY, "Start", Act::Service(SvcAct::Start)));
+            v.push(act(glyph::PLAY, tr("Start"), Act::Service(SvcAct::Start)));
         }
         if s.startup.switchable() {
             v.push(Item::Sep);
             let on = s.startup == Startup::Enabled;
-            v.push(act("", "Start at login", Act::Service(if on { SvcAct::Disable } else { SvcAct::Enable })).checked(on));
+            v.push(act("", tr("Start at login"), Act::Service(if on { SvcAct::Disable } else { SvcAct::Enable })).checked(on));
         }
         v.push(Item::Sep);
-        v.push(act(glyph::COPY, "Copy unit name", Act::Service(SvcAct::CopyName)));
-        v.push(act(glyph::SEARCH, "Show process", Act::Service(SvcAct::ShowProcess)).enabled(s.main_pid > 0));
+        v.push(act(glyph::COPY, tr("Copy unit name"), Act::Service(SvcAct::CopyName)));
+        v.push(act(glyph::SEARCH, tr("Show process"), Act::Service(SvcAct::ShowProcess)).enabled(s.main_pid > 0));
         v
     }
 }
@@ -87,18 +88,24 @@ pub fn view(m: &Monitor) -> Element<'_, Msg> {
     let header = parts::table_header(
         t,
         row![
-            th("Name", W[0], false, p(18.0, 12.0)),
-            th("Status", W[1], false, p(12.0, 12.0)),
-            th("Startup", W[2], false, p(12.0, 12.0)),
-            th("Memory", W[3], true, p(12.0, 12.0)),
+            th(tr("Name"), W[0], false, p(18.0, 12.0)),
+            th(tr("Status"), W[1], false, p(12.0, 12.0)),
+            th(tr("Startup"), W[2], false, p(12.0, 12.0)),
+            th(tr("Memory"), W[3], true, p(12.0, 12.0)),
             th("PID", W[4], true, p(12.0, 18.0)),
         ],
     );
     let running = m.services.iter().filter(|s| s.status == Status::Running).count();
     let failed = m.services.iter().filter(|s| s.status == Status::Failed).count();
-    let mut summary = format!("{} shown · {} services · {running} running", shown.len(), m.services.len());
+    let mut summary = format!(
+        "{} · {} · {}",
+        trf("{n} shown", &[("n", &shown.len().to_string())]),
+        trn("{n} service|{n} services", m.services.len() as u64),
+        trf("{n} running", &[("n", &running.to_string())])
+    );
     if failed > 0 {
-        summary.push_str(&format!(" · {failed} failed"));
+        summary.push_str(" · ");
+        summary.push_str(&trf("{n} failed", &[("n", &failed.to_string())]));
     }
     let mut status = row![text(summary).size(SMALL).color(t.muted)].align_y(Alignment::Center);
     if m.freeze.held() {
@@ -108,11 +115,11 @@ pub fn view(m: &Monitor) -> Element<'_, Msg> {
     if let Some(e) = &m.svc_error {
         status = status.push(text(e.clone()).size(SMALL).color(t.danger_text).wrapping(text::Wrapping::None));
     } else {
-        status = status.push(text("Your user services (systemctl --user)").size(SMALL).color(t.muted));
+        status = status.push(text(tr("Your user services (systemctl --user)")).size(SMALL).color(t.muted));
     }
     let status = status.spacing(16).padding([0, 18]).height(34);
     let body: Element<'_, Msg> = if m.services.is_empty() && m.svc_error.is_some() {
-        container(text("The user service manager (systemd --user) is not reachable.").size(LABEL).color(t.muted))
+        container(text(tr("The user service manager (systemd --user) is not reachable.")).size(LABEL).color(t.muted))
             .center(Length::Fill)
             .into()
     } else {
@@ -169,7 +176,7 @@ fn service_row<'a>(t: &Tokens, s: &Service, selected: bool) -> Element<'a, Msg> 
 
 /// The search field of the Services tab.
 pub fn search<'a>(t: &Tokens, value: &str) -> Element<'a, Msg> {
-    super::processes::search_field(t, value, "Search services", Msg::SvcSearch)
+    super::processes::search_field(t, value, tr("Search services"), Msg::SvcSearch)
 }
 
 #[cfg(test)]

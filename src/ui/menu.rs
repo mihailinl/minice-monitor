@@ -5,6 +5,7 @@
 //! 1 px separators, the dangerous actions last in `danger_text`. Priority and
 //! Copy open a second plate beside the first.
 
+use crate::lang::tr;
 use super::{Monitor, Msg, Pick, glyphs};
 use crate::data::kill::{self, Target};
 use crate::data::{Root, priority};
@@ -202,21 +203,21 @@ impl RowMenu {
     pub fn items(&self) -> Vec<Item> {
         let mine = !self.targets.is_empty();
         let pause = if self.suspended {
-            act(glyph::PLAY, "Resume", Act::Resume)
+            act(glyph::PLAY, tr("Resume"), Act::Resume)
         } else {
-            act(glyph::PAUSE, "Suspend", Act::Suspend).hint(self.keep_running.unwrap_or(""))
+            act(glyph::PAUSE, tr("Suspend"), Act::Suspend).hint(self.keep_running.unwrap_or(""))
         };
         vec![
-            act(glyph::FOLDER, "Open file location", Act::Reveal).enabled(self.exe.is_some()),
-            act(glyph::INFO, "Properties", Act::Properties).hint("Alt+Enter"),
+            act(glyph::FOLDER, tr("Open file location"), Act::Reveal).enabled(self.exe.is_some()),
+            act(glyph::INFO, tr("Properties"), Act::Properties).hint("Alt+Enter"),
             Item::Sep,
             pause.enabled(mine && self.keep_running.is_none()),
-            act(glyphs::PRIORITY, "Priority", Act::Open(Sub::Priority)).enabled(mine),
-            act(glyphs::MEMORY, "Memory & swap…", Act::MemorySwap),
-            act(glyph::COPY, "Copy", Act::Open(Sub::Copy)),
+            act(glyphs::PRIORITY, tr("Priority"), Act::Open(Sub::Priority)).enabled(mine),
+            act(glyphs::MEMORY, tr("Memory & swap…"), Act::MemorySwap),
+            act(glyph::COPY, tr("Copy"), Act::Open(Sub::Copy)),
             Item::Sep,
-            act(glyphs::END, "End task", Act::EndTask).hint("Del").danger().enabled(mine),
-            act(glyphs::BOLT, "Force quit", Act::ForceQuit).danger().enabled(mine),
+            act(glyphs::END, tr("End task"), Act::EndTask).hint("Del").danger().enabled(mine),
+            act(glyphs::BOLT, tr("Force quit"), Act::ForceQuit).danger().enabled(mine),
         ]
     }
 
@@ -226,20 +227,20 @@ impl RowMenu {
                 let mut v: Vec<Item> = priority::LEVELS
                     .iter()
                     .map(|&(label, nice)| {
-                        act("", label, Act::Priority(nice))
+                        act("", tr(label), Act::Priority(nice))
                             .enabled(priority::allowed(nice, self.nice_max, self.floor))
                             .checked(self.nice.is_some_and(|n| priority::LEVELS[priority::level_of(n)].1 == nice))
                     })
                     .collect();
                 if priority::LEVELS.iter().any(|&(_, n)| !priority::allowed(n, self.nice_max, self.floor)) {
-                    v.push(Item::Note("Higher needs administrator rights"));
+                    v.push(Item::Note(tr("Higher needs administrator rights")));
                 }
                 v
             }
             Sub::Copy => vec![
-                act(glyph::COPY, "Name", Act::CopyName),
+                act(glyph::COPY, tr("Name"), Act::CopyName),
                 act(glyph::COPY, "PID", Act::CopyPid).hint(self.lead.pid.to_string()),
-                act(glyph::COPY, "Command line", Act::CopyCommand).enabled(!self.cmdline.is_empty()),
+                act(glyph::COPY, tr("Command line"), Act::CopyCommand).enabled(!self.cmdline.is_empty()),
             ],
         }
     }
@@ -267,7 +268,7 @@ pub fn column_items(cols: super::columns::Columns) -> Vec<Item> {
         }
         let mut it = act("", c.menu_label(), Act::Column(c)).checked(cols.is_on(c));
         if c == Col::Name {
-            it = it.enabled(false).hint("Always shown");
+            it = it.enabled(false).hint(tr("Always shown"));
         }
         v.push(it);
     }

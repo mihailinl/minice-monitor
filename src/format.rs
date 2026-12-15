@@ -1,5 +1,9 @@
 //! How numbers read on screen. Sizes use 1024 steps with the names people
 //! expect (KB, MB, GB), as the mockup does: 32 GiB of RAM reads "31.2 GB" usable.
+//! In Russian: КБ, МБ, ГБ, a decimal comma, ч / мин / с, "9 дек" (glass `i18n`).
+
+use crate::lang::{decimal, lang, tr, trf};
+use minice_glass::i18n;
 
 const KB: f64 = 1024.0;
 const MB: f64 = KB * 1024.0;
@@ -8,7 +12,7 @@ const GB: f64 = MB * 1024.0;
 /// "28%" from 0.28; below 10 % one decimal ("9.5%"), as in the process table.
 pub fn pct_fine(v: f32) -> String {
     let p = v * 100.0;
-    if p < 9.95 { format!("{p:.1}%") } else { format!("{:.0}%", p.round()) }
+    if p < 9.95 { decimal(format!("{p:.1}%")) } else { format!("{:.0}%", p.round()) }
 }
 
 /// "28%" from 0.28, whole numbers.
@@ -19,18 +23,28 @@ pub fn pct(v: f32) -> String {
 /// "12.3 GB", "501 MB", "82 MB", "0 MB" (the mockup's fmtMem).
 pub fn mem(bytes: u64) -> String {
     let b = bytes as f64;
-    if b >= 0.95 * GB { format!("{:.1} GB", b / GB) } else { format!("{:.0} MB", b / MB) }
+    if b >= 0.95 * GB { format!("{} {}", decimal(format!("{:.1}", b / GB)), unit(3)) } else { format!("{:.0} {}", b / MB, unit(2)) }
 }
 
 /// Just the number of GB with one decimal: "12.3".
 pub fn gb(bytes: u64) -> String {
-    format!("{:.1}", bytes as f64 / GB)
+    decimal(format!("{:.1}", bytes as f64 / GB))
+}
+
+/// KB, MB, GB… by power of 1024 (КБ, МБ, ГБ in Russian).
+pub fn unit(power: usize) -> &'static str {
+    i18n::bytes_unit(lang(), power)
+}
+
+/// "MB/s" ("МБ/с").
+pub fn per_second(power: usize) -> String {
+    trf("{unit}/s", &[("unit", unit(power))])
 }
 
 /// Whole or one-decimal GB for capacities: "16", "31.2".
 pub fn gb_total(bytes: u64) -> String {
     let g = bytes as f64 / GB;
-    if (g - g.round()).abs() < 0.05 { format!("{:.0}", g.round()) } else { format!("{g:.1}") }
+    if (g - g.round()).abs() < 0.05 { format!("{:.0}", g.round()) } else { decimal(format!("{g:.1}")) }
 }
 
 /// Disk and network rates: "0", "435 KB/s", "20.3 MB/s", "1.2 GB/s".
@@ -38,17 +52,21 @@ pub fn rate(bps: f64) -> String {
     if bps < 0.05 * KB {
         "0".into()
     } else if bps < MB {
-        format!("{:.0} KB/s", bps / KB)
+        format!("{:.0} {}", bps / KB, per_second(1))
     } else if bps < GB {
-        format!("{:.1} MB/s", bps / MB)
+        format!("{} {}", decimal(format!("{:.1}", bps / MB)), per_second(2))
     } else {
-        format!("{:.1} GB/s", bps / GB)
+        format!("{} {}", decimal(format!("{:.1}", bps / GB)), per_second(3))
     }
 }
 
 /// Network headline: always MB/s with one decimal below 1 GB/s ("0.3 MB/s").
 pub fn rate_mb(bps: f64) -> String {
-    if bps >= GB { format!("{:.1} GB/s", bps / GB) } else { format!("{:.1} MB/s", bps / MB) }
+    if bps >= GB {
+        format!("{} {}", decimal(format!("{:.1}", bps / GB)), per_second(3))
+    } else {
+        format!("{} {}", decimal(format!("{:.1}", bps / MB)), per_second(2))
+    }
 }
 
 /// Totals: "18.4 GB", "512 MB".
@@ -59,12 +77,13 @@ pub fn total(bytes: u64) -> String {
 /// "2 d 7 h", "5 h 12 m", "12 m".
 pub fn uptime(secs: u64) -> String {
     let (d, h, m) = (secs / 86400, secs / 3600 % 24, secs / 60 % 60);
+    let n = |v: u64| v.to_string();
     if d > 0 {
-        format!("{d} d {h} h")
+        trf("{d} d {h} h", &[("d", &n(d)), ("h", &n(h))])
     } else if h > 0 {
-        format!("{h} h {m} m")
+        trf("{h} h {m} m", &[("h", &n(h)), ("m", &n(m))])
     } else {
-        format!("{m} m")
+        trf("{m} m", &[("m", &n(m))])
     }
 }
 
@@ -72,11 +91,11 @@ pub fn uptime(secs: u64) -> String {
 pub fn cpu_time(secs: f64) -> String {
     let whole = secs as u64;
     if secs < 60.0 {
-        format!("{secs:.1} s")
+        trf("{s} s", &[("s", &decimal(format!("{secs:.1}")))])
     } else if whole < 3600 {
-        format!("{} m {} s", whole / 60, whole % 60)
+        trf("{m} m {s} s", &[("m", &(whole / 60).to_string()), ("s", &(whole % 60).to_string())])
     } else {
-        format!("{} h {} m", whole / 3600, whole / 60 % 60)
+        trf("{h} h {m} m", &[("h", &(whole / 3600).to_string()), ("m", &(whole / 60 % 60).to_string())])
     }
 }
 
@@ -87,7 +106,7 @@ pub fn started(at: u64, now: u64) -> String {
     let (day_now, _) = local(now);
     let when = if day_at == day_now { clock } else { format!("{}, {clock}", day_label(at)) };
     let ago = now.saturating_sub(at);
-    if ago < 60 { format!("{when} · just now") } else { format!("{when} · {} ago", uptime(ago)) }
+    if ago < 60 { format!("{when} · {}", tr("just now")) } else { format!("{when} · {}", trf("{time} ago", &[("time", &uptime(ago))])) }
 }
 
 /// A table cell for a start time: "09:12" today, else "Dec 9".
@@ -110,7 +129,6 @@ fn local(t: u64) -> ((i32, i32), String) {
 }
 
 fn day_label(t: u64) -> String {
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     // SAFETY: as in `local`.
     unsafe {
         let tt = t as libc::time_t;
@@ -118,26 +136,18 @@ fn day_label(t: u64) -> String {
         if libc::localtime_r(&tt, &mut tm).is_null() {
             return String::new();
         }
-        format!("{} {}", MONTHS[tm.tm_mon.clamp(0, 11) as usize], tm.tm_mday)
+        i18n::day_month(lang(), tm.tm_mday as u32, tm.tm_mon.clamp(0, 11) as usize)
     }
 }
 
-/// "5,184"
+/// "5,184" ("5 184" in Russian)
 pub fn count(n: u64) -> String {
-    let s = n.to_string();
-    let mut out = String::with_capacity(s.len() + s.len() / 3);
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
+    i18n::group_thousands(lang(), n)
 }
 
 /// "8.9 · 4.9 · 4.1"
 pub fn load(l: [f32; 3]) -> String {
-    format!("{:.1} · {:.1} · {:.1}", l[0], l[1], l[2])
+    decimal(format!("{:.1} · {:.1} · {:.1}", l[0], l[1], l[2]))
 }
 
 /// A round axis maximum at or above `v`: 1, 2, 5 × 10^n.
@@ -211,6 +221,28 @@ mod tests {
         assert_eq!(started_short(now, now), clock, "today: the clock");
         let day = started_short(now - 40 * 86400, now);
         assert!(!day.contains(':') && day.contains(' '), "{day}");
+    }
+
+    #[test]
+    fn russian() {
+        i18n::scoped(i18n::Lang::Ru, || {
+            assert_eq!(pct_fine(0.095), "9,5%");
+            assert_eq!(mem((12.3 * GB) as u64), "12,3 ГБ");
+            assert_eq!(mem((501.0 * MB) as u64), "501 МБ");
+            assert_eq!(gb_total((31.2 * GB) as u64), "31,2");
+            assert_eq!(rate(435.0 * KB), "435 КБ/с");
+            assert_eq!(rate(20.3 * MB), "20,3 МБ/с");
+            assert_eq!(rate_mb(0.3 * MB), "0,3 МБ/с");
+            assert_eq!(uptime(2 * 86400 + 7 * 3600 + 120), "2 д 7 ч");
+            assert_eq!(uptime(5 * 3600 + 12 * 60), "5 ч 12 мин");
+            assert_eq!(cpu_time(4.24), "4,2 с");
+            assert_eq!(cpu_time(723.0), "12 мин 3 с");
+            assert_eq!(count(5184), "5\u{a0}184");
+            assert_eq!(load([8.94, 4.9, 4.1]), "8,9 · 4,9 · 4,1");
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+            assert!(started(now, now).ends_with(" · только что"));
+            assert!(started(now - 40 * 86400, now).ends_with("40 д 0 ч назад"));
+        });
     }
 
     #[test]

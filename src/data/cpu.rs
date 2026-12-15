@@ -1,6 +1,7 @@
 //! Processor: per-thread load from `/proc/stat`, the core groups derived from
 //! L3 cache size, clock, temperature, load average and uptime.
 
+use crate::lang::tr;
 use super::{Root, text};
 
 /// Jiffies counted by `/proc/stat` for one CPU line.
@@ -64,8 +65,8 @@ impl GroupKind {
     pub fn label(self) -> &'static str {
         match self {
             GroupKind::VCache => "3D V-Cache",
-            GroupKind::Frequency => "Frequency",
-            GroupKind::All => "Cores",
+            GroupKind::Frequency => tr("Frequency"),
+            GroupKind::All => tr("Cores"),
         }
     }
 }
@@ -154,7 +155,7 @@ pub fn read_model(root: &Root) -> String {
     info.lines()
         .find_map(|l| l.strip_prefix("model name").and_then(|r| r.split_once(':')).map(|(_, v)| v.trim().to_string()))
         .map(|m| pretty_model(&m))
-        .unwrap_or_else(|| "Processor".into())
+        .unwrap_or_else(|| tr("Processor").into())
 }
 
 /// Average current clock over the given CPUs, in GHz.

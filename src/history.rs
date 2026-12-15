@@ -1,6 +1,7 @@
 //! The last 30 minutes of one-per-second samples, and the bucketing the
 //! charts use: 1 min = 60 points of 1 s, 5 min = 100 of 3 s, 30 min = 180 of 10 s.
 
+use crate::lang::tr;
 use crate::data::sampler::Snapshot;
 use std::collections::VecDeque;
 
@@ -116,17 +117,17 @@ impl Range {
 
     pub fn label(self) -> &'static str {
         match self {
-            Range::Min1 => "1 min",
-            Range::Min5 => "5 min",
-            Range::Min30 => "30 min",
+            Range::Min1 => tr("1 min"),
+            Range::Min5 => tr("5 min"),
+            Range::Min30 => tr("30 min"),
         }
     }
 
     pub fn ago(self) -> &'static str {
         match self {
-            Range::Min1 => "1 min ago",
-            Range::Min5 => "5 min ago",
-            Range::Min30 => "30 min ago",
+            Range::Min1 => tr("1 min ago"),
+            Range::Min5 => tr("5 min ago"),
+            Range::Min30 => tr("30 min ago"),
         }
     }
 }

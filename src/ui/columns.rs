@@ -2,6 +2,7 @@
 //! right-click picker on the header, saved in the settings file), how wide
 //! each is, and the values a row shows and sorts by.
 
+use crate::lang::tr;
 use crate::data::apps::App;
 use crate::data::procs::Process;
 use std::cmp::Ordering;
@@ -88,35 +89,35 @@ impl Col {
     /// The header's title.
     pub fn header(self) -> &'static str {
         match self {
-            Col::Name => "Name",
-            Col::Cpu => "CPU",
-            Col::CpuTime => "CPU time",
-            Col::Memory => "Memory",
-            Col::Swap => "Swap",
-            Col::Shared => "Shared",
-            Col::Gpu => "GPU",
-            Col::GpuMem => "GPU mem",
-            Col::Disk => "Disk",
-            Col::DiskRead => "Read",
-            Col::DiskWrite => "Write",
-            Col::Threads => "Threads",
-            Col::Priority => "Priority",
-            Col::State => "State",
-            Col::User => "User",
-            Col::Started => "Started",
+            Col::Name => tr("Name"),
+            Col::Cpu => tr("CPU"),
+            Col::CpuTime => tr("CPU time"),
+            Col::Memory => tr("Memory"),
+            Col::Swap => tr("Swap"),
+            Col::Shared => tr("Shared"),
+            Col::Gpu => tr("GPU"),
+            Col::GpuMem => tr("GPU mem"),
+            Col::Disk => tr("Disk"),
+            Col::DiskRead => tr("Read"),
+            Col::DiskWrite => tr("Write"),
+            Col::Threads => tr("Threads"),
+            Col::Priority => tr("Priority"),
+            Col::State => tr("State"),
+            Col::User => tr("User"),
+            Col::Started => tr("Started"),
             Col::Pid => "PID",
-            Col::Command => "Command line",
-            Col::Scope => "App scope",
+            Col::Command => tr("Command line"),
+            Col::Scope => tr("App scope"),
         }
     }
 
     /// The picker's line: the header, spelled out where it is short.
     pub fn menu_label(self) -> &'static str {
         match self {
-            Col::GpuMem => "GPU memory",
-            Col::Shared => "Shared memory",
-            Col::DiskRead => "Disk read",
-            Col::DiskWrite => "Disk write",
+            Col::GpuMem => tr("GPU memory"),
+            Col::Shared => tr("Shared memory"),
+            Col::DiskRead => tr("Disk read"),
+            Col::DiskWrite => tr("Disk write"),
             other => other.header(),
         }
     }
@@ -354,12 +355,12 @@ pub fn cmp(col: Col, a: &Cells, b: &Cells) -> Ordering {
 /// The state in a word that fits a column.
 pub fn state_short(c: char) -> &'static str {
     match c {
-        'R' => "Running",
-        'S' | 'I' => "Sleeping",
-        'D' => "Disk wait",
-        'T' | 't' => "Suspended",
-        'Z' => "Zombie",
-        _ => "Unknown",
+        'R' => tr("Running"),
+        'S' | 'I' => tr("Sleeping"),
+        'D' => tr("Disk wait"),
+        'T' | 't' => tr("Suspended"),
+        'Z' => tr("Zombie"),
+        _ => tr("Unknown"),
     }
 }
 

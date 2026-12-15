@@ -1,5 +1,6 @@
 //! Processes: apps with their process trees, search, sort, End task.
 
+use crate::lang::{fill, plural_form, tr, trf};
 use super::columns::{self, Cells, Col};
 use super::parts::{self, LABEL, SMALL};
 use super::{Monitor, Msg, Pick, Sort, glyphs};
@@ -28,7 +29,7 @@ pub fn fallback_glyph(a: &App) -> &'static str {
 }
 
 pub fn search<'a>(t: &Tokens, value: &str) -> Element<'a, Msg> {
-    search_field(t, value, "Search processes", Msg::Search)
+    search_field(t, value, tr("Search processes"), Msg::Search)
 }
 
 /// The header's search capsule (220 wide, 34 high).
@@ -61,7 +62,7 @@ pub fn end_button<'a>(t: &Tokens, enabled: bool) -> Element<'a, Msg> {
     let fg = Color { a: text_c.a * alpha, ..text_c };
     let b = button(
         container(
-            row![parts::icon(glyphs::END, 16.0, 1.7, fg), text("End task").size(14).font(fonts::MEDIUM).color(fg)]
+            row![parts::icon(glyphs::END, 16.0, 1.7, fg), text(tr("End task")).size(14).font(fonts::MEDIUM).color(fg)]
                 .spacing(8)
                 .align_y(Alignment::Center),
         )
@@ -168,14 +169,14 @@ pub fn view(m: &Monitor) -> Element<'_, Msg> {
     let s = m.snap.as_deref();
     let paused: Element<'_, Msg> = if m.freeze.held() { parts::paused(t) } else { Space::new().into() };
     let status = row![
-        text(format!("{shown} shown · {} processes", format::count(total as u64))).size(SMALL).color(t.muted),
+        text(format!("{} · {}", trf("{n} shown", &[("n", &shown.to_string())]), fill(plural_form("{n} process|{n} processes", total as u64), &[("n", &format::count(total as u64))]))).size(SMALL).color(t.muted),
         paused,
         Space::new().width(Length::Fill),
-        text(format!("CPU {}", s.map(|s| format::pct(s.cpu.total)).unwrap_or_default())).size(SMALL).color(t.muted),
-        text(format!("Memory {}", s.map(|s| format::pct(s.mem.used_fraction())).unwrap_or_default())).size(SMALL).color(t.muted),
+        text(format!("{} {}", tr("CPU"), s.map(|s| format::pct(s.cpu.total)).unwrap_or_default())).size(SMALL).color(t.muted),
+        text(format!("{} {}", tr("Memory"), s.map(|s| format::pct(s.mem.used_fraction())).unwrap_or_default())).size(SMALL).color(t.muted),
     ]
     .push(match s.and_then(|s| s.gpu.as_ref()).and_then(|g| g.reading.busy) {
-        Some(b) => Element::from(text(format!("GPU {}", format::pct(b))).size(SMALL).color(t.muted)),
+        Some(b) => Element::from(text(format!("{} {}", tr("GPU"), format::pct(b))).size(SMALL).color(t.muted)),
         None => Space::new().into(),
     })
     .spacing(16)
@@ -318,7 +319,7 @@ fn name_cell<'a>(
     }
     if suspended {
         let plate = t.white(0.08);
-        name = name.push(container(text("Suspended").size(11).font(fonts::MEDIUM).color(t.muted)).padding([2, 8]).style(move |_| {
+        name = name.push(container(text(tr("Suspended")).size(11).font(fonts::MEDIUM).color(t.muted)).padding([2, 8]).style(move |_| {
             container::Style {
                 background: Some(plate.into()),
                 border: Border { radius: 999.0.into(), ..Default::default() },
@@ -362,7 +363,7 @@ fn cell<'a>(t: &Tokens, col: Col, c: &Cells, x: &Ctx) -> Element<'a, Msg> {
         Col::Threads => num(format::count(c.threads as u64), false).into(),
         Col::CpuTime => num(format::cpu_time(c.cpu_ticks as f64 / x.clk), c.cpu_ticks == 0).into(),
         Col::Priority => {
-            let level = crate::data::priority::LEVELS[crate::data::priority::level_of(c.nice)].0;
+            let level = tr(crate::data::priority::LEVELS[crate::data::priority::level_of(c.nice)].0);
             word(if c.nice == 0 { level.into() } else { format!("{level} ({})", c.nice) }).into()
         }
         Col::State => word(columns::state_short(c.state).into()).into(),

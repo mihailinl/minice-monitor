@@ -8,13 +8,14 @@
 //! Linux keeps a nice value per thread: `setpriority(PRIO_PROCESS, pid)`
 //! changes only the main thread, so every thread in `/proc/<pid>/task` is set.
 
+use crate::lang::trk;
 use super::kill::{Report, Target};
 use super::procs::parse_stat_line;
 use super::{Root, text};
 
 /// The menu's levels, highest priority first: (label, nice).
 pub const LEVELS: [(&str, i32); 6] =
-    [("High", -10), ("Above normal", -5), ("Normal", 0), ("Below normal", 5), ("Low", 10), ("Very low", 19)];
+    [(trk!("High"), -10), (trk!("Above normal"), -5), (trk!("Normal"), 0), (trk!("Below normal"), 5), (trk!("Low"), 10), (trk!("Very low"), 19)];
 
 /// The level a nice value belongs to (index into [`LEVELS`]): the nearest
 /// one, so a session that runs everything at -4 reads "Above normal".

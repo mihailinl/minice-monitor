@@ -3,6 +3,7 @@
 //! loaded) and graphics cards (amdgpu reports one fan). A sensor is a fan or a water cooler's pump (`Kind`): a pump is
 //! detected from its label or from the board's header table, and the user can say otherwise (`resolve`).
 
+use crate::lang::{tr, trf, trk};
 use super::{Root, text};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -62,7 +63,7 @@ pub type BoardHeader = (&'static str, &'static [&'static str], &'static str, u32
 /// CPU's fans with an AIO. Others stay "Fan N" for the user to rename.
 pub const BOARD_HEADERS: &[BoardHeader] = &[
     ("ASRock", &["B850M Pro RS WiFi", "B850M Pro RS"], "nct6799", 1, Header::Pump),
-    ("ASRock", &["B850M Pro RS WiFi", "B850M Pro RS"], "nct6799", 2, Header::CpuFan("Radiator")),
+    ("ASRock", &["B850M Pro RS WiFi", "B850M Pro RS"], "nct6799", 2, Header::CpuFan(trk!("Radiator"))),
 ];
 
 /// What `table` says about this board's chip and fan.
@@ -192,10 +193,10 @@ pub fn find(root: &Root) -> Vec<Sensor> {
                 _ => None,
             };
             let label = own.unwrap_or_else(|| match (gpu, kind, header) {
-                (true, _, _) => "GPU".into(),
-                (false, Kind::Pump, _) => "Pump".into(),
-                (false, Kind::Fan, Some(Header::CpuFan(name))) => name.into(),
-                (false, Kind::Fan, _) => format!("Fan {n}"),
+                (true, _, _) => tr("GPU").into(),
+                (false, Kind::Pump, _) => tr("Pump").into(),
+                (false, Kind::Fan, Some(Header::CpuFan(name))) => tr(name).into(),
+                (false, Kind::Fan, _) => trf("Fan {n}", &[("n", &n.to_string())]),
             });
             let key = match &device {
                 Some(d) => format!("{chip}.{d}.fan{n}"),
@@ -347,14 +348,14 @@ mod tests {
         let plain = Board { vendor: "ASRock".into(), name: "B850M Pro RS".into() };
         for b in [&wifi, &plain] {
             assert_eq!(board_header(BOARD_HEADERS, b, "nct6799", 1), Some(Header::Pump));
-            assert_eq!(board_header(BOARD_HEADERS, b, "nct6799", 2), Some(Header::CpuFan("Radiator")));
+            assert_eq!(board_header(BOARD_HEADERS, b, "nct6799", 2), Some(Header::CpuFan(trk!("Radiator"))));
             assert!([3, 4, 5, 7].iter().all(|n| board_header(BOARD_HEADERS, b, "nct6799", *n).is_none()));
         }
         assert_eq!(board_header(BOARD_HEADERS, &wifi, "it8689", 1), None, "another chip");
         assert_eq!(board_header(BOARD_HEADERS, &Board { vendor: "ASRock".into(), name: "B650M".into() }, "nct6799", 1), None);
         assert_eq!(board_header(BOARD_HEADERS, &Board::default(), "nct6799", 1), None, "no DMI");
         assert_eq!(detect(None, Some(Header::Pump)), Kind::Pump);
-        assert_eq!(detect(None, Some(Header::CpuFan("Radiator"))), Kind::Fan);
+        assert_eq!(detect(None, Some(Header::CpuFan(trk!("Radiator")))), Kind::Fan);
         assert_eq!(detect(Some("Pump speed"), None), Kind::Pump);
         assert_eq!(detect(Some("CPU_FAN1"), None), Kind::Fan);
         assert!(label_is_cpu("CPU_FAN1") && label_is_cpu("CPU Fan") && !label_is_cpu("CPU_FAN2/WP") && !label_is_cpu("SYSFAN1"));

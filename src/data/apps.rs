@@ -10,6 +10,7 @@
 //! Inside an app, processes form a tree by parent pid; a process whose parent
 //! is outside the app is one of its roots.
 
+use crate::lang::tr;
 use super::desktop::Index;
 use super::procs::Process;
 use std::cmp::Ordering;
@@ -141,7 +142,7 @@ fn known_name(program: &str) -> Option<&'static str> {
         "Xwayland" => "Xwayland",
         "gnome-shell" => "GNOME Shell",
         "claude" => "Claude Code",
-        "minice-monitor" => "Monitor",
+        "minice-monitor" => tr("Monitor"),
         _ => return None,
     })
 }

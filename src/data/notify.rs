@@ -1,5 +1,6 @@
 //! Desktop notifications through `org.freedesktop.Notifications` on the session bus (KDE, GNOME and others serve it).
 
+use crate::lang::tr;
 use std::collections::HashMap;
 use zbus::zvariant::Value;
 
@@ -16,7 +17,7 @@ pub fn critical(summary: String, body: String) {
                 "/org/freedesktop/Notifications",
                 Some("org.freedesktop.Notifications"),
                 "Notify",
-                &("Monitor", 0u32, crate::ui::APP_ID, summary.as_str(), body.as_str(), Vec::<&str>::new(), hints, -1i32),
+                &(tr("Monitor"), 0u32, crate::ui::APP_ID, summary.as_str(), body.as_str(), Vec::<&str>::new(), hints, -1i32),
             )
             .map(|_| ())
         });

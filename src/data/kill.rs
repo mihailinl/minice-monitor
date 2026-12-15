@@ -4,6 +4,7 @@
 //! pidfd is opened first, then the start time is checked, so a pid that was
 //! reused by an unrelated process after the sample is never signalled.
 
+use crate::lang::tr;
 use super::procs::{Process, parse_stat_line};
 use super::{Root, text};
 
@@ -121,9 +122,9 @@ const FREEZES_DESKTOP: &[&str] = &[
 /// this window ("This window"), or the desktop would freeze ("Desktop").
 pub fn must_keep_running(p: &Process, me: u32) -> Option<&'static str> {
     if p.pid == me {
-        Some("This window")
+        Some(tr("This window"))
     } else if FREEZES_DESKTOP.contains(&p.comm.as_str()) {
-        Some("Desktop")
+        Some(tr("Desktop"))
     } else {
         None
     }

@@ -15,6 +15,7 @@
 //! whose first line is [`HEADER`]. Any other drop-in (one written by hand,
 //! like a `50-no-swap.conf`) is shown, never touched.
 
+use crate::lang::{tr, trf, trk};
 use super::apps::{App, Key};
 use super::{Root, text};
 use std::path::{Path, PathBuf};
@@ -25,7 +26,7 @@ pub const HEADER: &str = "# Written by Minice Monitor (Memory & swap).";
 
 /// "Protect memory" choices: (label, bytes, systemd value).
 pub const PROTECT: [(&str, u64, &str); 5] =
-    [("Off", 0, "0"), ("512 MB", 512 << 20, "512M"), ("1 GB", 1 << 30, "1G"), ("2 GB", 2 << 30, "2G"), ("4 GB", 4 << 30, "4G")];
+    [(trk!("Off"), 0, "0"), (trk!("512 MB"), 512 << 20, "512M"), (trk!("1 GB"), 1 << 30, "1G"), (trk!("2 GB"), 2 << 30, "2G"), (trk!("4 GB"), 4 << 30, "4G")];
 
 // ---------------------------------------------------------------------------
 // The system's swap (read-only: changing it needs root).
@@ -101,28 +102,28 @@ pub struct AppUnit {
 /// The unit that memory settings for `app` would change, or why there is
 /// none: settings need a unit of the app's own in the user's manager.
 pub fn app_unit(app: &App, my_uid: u32) -> Result<AppUnit, &'static str> {
-    let first = app.procs.first().ok_or("The app has ended.")?;
+    let first = app.procs.first().ok_or(tr("The app has ended."))?;
     if app.procs.iter().any(|p| p.fixed.uid != my_uid) {
-        return Err("It runs as another user: only an administrator can change its memory settings.");
+        return Err(tr("It runs as another user: only an administrator can change its memory settings."));
     }
     let unit = match &app.key {
         Key::Unit(u) => u,
         Key::Command(_) => {
-            return Err("It runs inside its terminal's scope: a setting would apply to the whole terminal. \
-                Start it as an app of its own to set it.");
+            return Err(tr("It runs inside its terminal's scope: a setting would apply to the whole terminal. \
+                Start it as an app of its own to set it."));
         }
-        Key::Tree(..) => return Err("It has no app scope of its own (it was not started as an app by the desktop)."),
+        Key::Tree(..) => return Err(tr("It has no app scope of its own (it was not started as an app by the desktop).")),
     };
     let manager = format!("/user@{my_uid}.service/");
     let cgroup = &first.fixed.cgroup;
     if !cgroup.contains(&manager) {
-        return Err("A system service: its memory settings need administrator rights.");
+        return Err(tr("A system service: its memory settings need administrator rights."));
     }
     if !unit.starts_with("app-") {
-        return Err("Part of the desktop session, not an app: only apps started from the desktop get an app scope.");
+        return Err(tr("Part of the desktop session, not an app: only apps started from the desktop get an app scope."));
     }
     if app.procs.iter().any(|p| p.fixed.cgroup != *cgroup) || !cgroup.ends_with(&format!("/{unit}")) {
-        return Err("Its processes are spread over several scopes.");
+        return Err(tr("Its processes are spread over several scopes."));
     }
     Ok(AppUnit { unit: unit.clone(), cgroup: cgroup.clone() })
 }
@@ -395,18 +396,18 @@ fn systemctl(args: &[&str]) -> Result<String, String> {
     if !has_manager {
         c.env("XDG_RUNTIME_DIR", format!("/run/user/{}", super::kill::my_uid()));
     }
-    let out = c.output().map_err(|e| format!("systemctl could not run: {e}"))?;
+    let out = c.output().map_err(|e| trf("systemctl could not run: {error}", &[("error", &e.to_string())]))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
         let err = String::from_utf8_lossy(&out.stderr);
-        Err(err.lines().next().unwrap_or("systemctl failed").trim().to_string())
+        Err(err.lines().next().unwrap_or(tr("systemctl failed")).trim().to_string())
     }
 }
 
 /// The user's unit directory (normally `~/.config/systemd/user`).
 pub fn unit_dir() -> Result<PathBuf, String> {
-    parse_unit_path(&systemctl(&["show", "-p", "UnitPath"])?).ok_or_else(|| "The user manager has no unit directory in the home".into())
+    parse_unit_path(&systemctl(&["show", "-p", "UnitPath"])?).ok_or_else(|| tr("The user manager has no unit directory in the home").into())
 }
 
 /// Applies `s` to the running unit until it ends.
@@ -421,18 +422,18 @@ pub fn apply_now(unit: &str, s: Settings) -> Result<(), String> {
 /// manager, which applies it to the running unit as well. Refuses to
 /// replace a file of that name that Monitor did not write.
 pub fn apply_always(unit_dir: &Path, unit: &str, name: &str, s: Settings) -> Result<PathBuf, String> {
-    let dir_name = dropin_dir_name(unit).ok_or("Not a unit Monitor can set")?;
+    let dir_name = dropin_dir_name(unit).ok_or(tr("Not a unit Monitor can set"))?;
     let dir = unit_dir.join(&dir_name);
     let file = dir.join(OWN_FILE);
     if let Ok(old) = std::fs::read_to_string(&file)
         && !is_ours(&old)
     {
-        return Err(format!("{} was not written by Monitor: it is left as it is", file.display()));
+        return Err(trf("{file} was not written by Monitor: it is left as it is", &[("file", &file.display().to_string())]));
     }
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
+    std::fs::create_dir_all(&dir).map_err(|e| trf("Could not create {file}: {error}", &[("file", &dir.display().to_string()), ("error", &e.to_string())]))?;
     let tmp = dir.join(format!(".{OWN_FILE}.tmp"));
-    std::fs::write(&tmp, dropin_text(name, &dir_name, s)).map_err(|e| format!("Could not write {}: {e}", file.display()))?;
-    std::fs::rename(&tmp, &file).map_err(|e| format!("Could not write {}: {e}", file.display()))?;
+    std::fs::write(&tmp, dropin_text(name, &dir_name, s)).map_err(|e| trf("Could not write {file}: {error}", &[("file", &file.display().to_string()), ("error", &e.to_string())]))?;
+    std::fs::rename(&tmp, &file).map_err(|e| trf("Could not write {file}: {error}", &[("file", &file.display().to_string()), ("error", &e.to_string())]))?;
     systemctl(&["daemon-reload"])?;
     Ok(file)
 }
@@ -452,9 +453,9 @@ pub fn reset(unit_dir: &Path, unit: &str) -> Result<(), String> {
         && let Ok(text) = std::fs::read_to_string(&file)
     {
         if !is_ours(&text) {
-            return Err(format!("{} was not written by Monitor: it is left as it is", file.display()));
+            return Err(trf("{file} was not written by Monitor: it is left as it is", &[("file", &file.display().to_string())]));
         }
-        std::fs::remove_file(&file).map_err(|e| format!("Could not remove {}: {e}", file.display()))?;
+        std::fs::remove_file(&file).map_err(|e| trf("Could not remove {file}: {error}", &[("file", &file.display().to_string()), ("error", &e.to_string())]))?;
         if let Some(dir) = file.parent() {
             let _ = std::fs::remove_dir(dir); // only when empty
         }
@@ -478,12 +479,12 @@ pub fn reset(unit_dir: &Path, unit: &str) -> Result<(), String> {
 /// stays usable, and comes back from swap as it is touched.
 pub fn swap_out(root: &Root, cgroup: &str) -> Result<(), String> {
     let dir = cgroup_dir(root, cgroup);
-    let now: u64 = text::read_num(&dir.join("memory.current")).ok_or("The app has ended")?;
+    let now: u64 = text::read_num(&dir.join("memory.current")).ok_or(tr("The app has ended"))?;
     // Reclaim fails with EAGAIN when it frees less than asked; that is fine.
     match std::fs::write(dir.join("memory.reclaim"), now.to_string()) {
         Ok(()) => Ok(()),
         Err(e) if e.raw_os_error() == Some(libc::EAGAIN) => Ok(()),
-        Err(e) => Err(format!("Could not swap it out: {e}")),
+        Err(e) => Err(trf("Could not swap it out: {error}", &[("error", &e.to_string())])),
     }
 }
 

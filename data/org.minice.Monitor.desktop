@@ -1,20 +1,26 @@
 [Desktop Entry]
 Type=Application
 Name=Minice Monitor
+Name[ru]=Монитор Minice
 GenericName=System Monitor
+GenericName[ru]=Системный монитор
 Comment=See and end what runs on this computer
+Comment[ru]=Что работает на компьютере, и как это завершить
 Exec=minice-monitor
 Icon=org.minice.Monitor
 Terminal=false
 Categories=System;Monitor;
 Keywords=task;manager;process;cpu;memory;gpu;
+Keywords[ru]=диспетчер;задачи;процессы;процессор;память;видеокарта;
 StartupWMClass=org.minice.Monitor
 Actions=Processes;History;
 
 [Desktop Action Processes]
 Name=Processes
+Name[ru]=Процессы
 Exec=minice-monitor --tab processes
 
 [Desktop Action History]
 Name=History
+Name[ru]=История
 Exec=minice-monitor --tab history

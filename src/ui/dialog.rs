@@ -2,6 +2,7 @@
 //! Properties. Both share the scrim and the card (menu plate, radius 22,
 //! the deep shadow), and slide 8 px up while they fade in.
 
+use crate::lang::{fill, tr, trf, trk, trn};
 use super::parts::{self, SMALL};
 use super::{Ending, Msg, Phase, glyphs};
 use crate::data::details::{self, Details};
@@ -88,24 +89,24 @@ pub(super) fn cancel<'a>(t: &Tokens, label: &'a str, msg: Msg) -> Element<'a, Ms
 pub fn end_task<'a>(t: &Tokens, e: &Ending, now: Instant, window_radius: f32) -> Element<'a, Msg> {
     let (title, body, action, msg) = match e.phase {
         Phase::Confirm | Phase::Ending(_) if e.force => (
-            format!("Force quit {}?", e.name),
-            "It stops at once, without a chance to save. Unsaved work will be lost.".to_string(),
-            "Force quit",
+            trf("Force quit {name}?", &[("name", &e.name)]),
+            tr("It stops at once, without a chance to save. Unsaved work will be lost.").to_string(),
+            tr("Force quit"),
             Msg::ForceQuit,
         ),
         Phase::Confirm | Phase::Ending(_) => {
             let n = e.targets.len();
             let body = if n == 1 {
-                "Unsaved work in it will be lost.".to_string()
+                tr("Unsaved work in it will be lost.").to_string()
             } else {
-                format!("Unsaved work in its {n} processes will be lost.")
+                trn("Unsaved work in its {n} process will be lost.|Unsaved work in its {n} processes will be lost.", n as u64)
             };
-            (format!("End {}?", e.name), body, "End task", Msg::Confirm)
+            (trf("End {name}?", &[("name", &e.name)]), body, tr("End task"), Msg::Confirm)
         }
         Phase::Stuck => (
-            format!("{} is still running", e.name),
-            "Force quit stops it at once. Unsaved work will be lost.".to_string(),
-            "Force quit",
+            trf("{name} is still running", &[("name", &e.name)]),
+            tr("Force quit stops it at once. Unsaved work will be lost.").to_string(),
+            tr("Force quit"),
             Msg::ForceQuit,
         ),
     };
@@ -119,7 +120,7 @@ pub fn end_task<'a>(t: &Tokens, e: &Ending, now: Instant, window_radius: f32) ->
     let content = column![
         head,
         text(body).size(14).color(t.muted).line_height(1.5),
-        row![Space::new().width(Length::Fill), cancel(t, "Cancel", Msg::Cancel), act].spacing(8)
+        row![Space::new().width(Length::Fill), cancel(t, tr("Cancel"), Msg::Cancel), act].spacing(8)
     ]
     .spacing(16);
     frame(t, content, 380.0, e.opened, now, window_radius)
@@ -137,12 +138,12 @@ pub fn stop_service<'a>(
     let danger = t.danger;
     let brighter = Color { r: (danger.r * 1.08).min(1.0), g: (danger.g * 1.08).min(1.0), b: (danger.b * 1.08).min(1.0), ..danger };
     let content = column![
-        text(format!("Stop {}?", s.title())).size(17).font(fonts::SEMIBOLD).color(t.ink),
-        text(format!("Apps that use {} may stop working until it starts again.", s.name)).size(14).color(t.muted).line_height(1.5),
+        text(trf("Stop {name}?", &[("name", &s.title())])).size(17).font(fonts::SEMIBOLD).color(t.ink),
+        text(trf("Apps that use {name} may stop working until it starts again.", &[("name", &s.name)])).size(14).color(t.muted).line_height(1.5),
         row![
             Space::new().width(Length::Fill),
-            cancel(t, "Cancel", Msg::Cancel),
-            pill("Stop", Color::from_rgb8(0x1a, 0x0b, 0x0e), danger, brighter, Some(Msg::SvcStop), true)
+            cancel(t, tr("Cancel"), Msg::Cancel),
+            pill(tr("Stop"), Color::from_rgb8(0x1a, 0x0b, 0x0e), danger, brighter, Some(Msg::SvcStop), true)
         ]
         .spacing(8)
     ]
@@ -152,36 +153,43 @@ pub fn stop_service<'a>(
 
 /// The memory line: "412 MB private · 120 MB files · 8 MB shared · 2 MB swap".
 pub fn memory_line(m: &details::Memory) -> String {
-    let mut s = format!("{} private · {} files · {} shared", format::mem(m.anon), format::mem(m.file), format::mem(m.shmem));
+    let mut s = trf(
+        "{private} private · {files} files · {shared} shared",
+        &[("private", &format::mem(m.anon)), ("files", &format::mem(m.file)), ("shared", &format::mem(m.shmem))],
+    );
     if m.swap > 0 {
-        s.push_str(&format!(" · {} swap", format::mem(m.swap)));
+        s.push_str(" · ");
+        s.push_str(&trf("{swap} swap", &[("swap", &format::mem(m.swap))]));
     }
     s
 }
 
-/// The rows of the Properties dialog: (label, value).
+/// The rows shown in a monospace font (paths and commands).
+const MONO_ROWS: [&str; 3] = [trk!("Executable"), trk!("Command line"), trk!("App scope")];
+
+/// The rows of the Properties dialog: (label key, value); the label is translated where it is shown.
 pub fn property_rows(p: &Props, now_secs: u64) -> Vec<(&'static str, String)> {
     let d = &p.details;
     let none = || "—".to_string();
-    let mut exe = d.exe.as_ref().map(|e| e.display().to_string()).unwrap_or_else(|| "Not readable".into());
+    let mut exe = d.exe.as_ref().map(|e| e.display().to_string()).unwrap_or_else(|| tr("Not readable").into());
     if d.exe_deleted {
-        exe.push_str(" (replaced since it started)");
+        exe.push_str(tr(" (replaced since it started)"));
     }
     let level = crate::data::priority::LEVELS[crate::data::priority::level_of(d.nice)].0;
     let mut rows = vec![
-        ("Executable", exe),
-        ("Command line", if d.cmdline.is_empty() { none() } else { shorten(&d.cmdline.join(" "), 600) }),
-        ("User", details::user_name(d.uid)),
-        ("Started", d.started.map(|s| format::started(s, now_secs)).unwrap_or_else(none)),
-        ("CPU time", format::cpu_time(d.cpu_secs)),
-        ("Memory", memory_line(&d.memory)),
-        ("Threads", format::count(d.threads as u64)),
-        ("Open files", d.open_files.map(|n| format::count(n as u64)).unwrap_or_else(|| "Not readable".into())),
-        ("App scope", if d.cgroup.is_empty() { none() } else { details::scope(&d.cgroup).to_string() }),
-        ("Priority", format!("{level} (nice {})", d.nice)),
+        (MONO_ROWS[0], exe),
+        (MONO_ROWS[1], if d.cmdline.is_empty() { none() } else { shorten(&d.cmdline.join(" "), 600) }),
+        (trk!("User"), details::user_name(d.uid)),
+        (trk!("Started"), d.started.map(|s| format::started(s, now_secs)).unwrap_or_else(none)),
+        (trk!("CPU time"), format::cpu_time(d.cpu_secs)),
+        (trk!("Memory"), memory_line(&d.memory)),
+        (trk!("Threads"), format::count(d.threads as u64)),
+        (trk!("Open files"), d.open_files.map(|n| format::count(n as u64)).unwrap_or_else(|| tr("Not readable").into())),
+        (MONO_ROWS[2], if d.cgroup.is_empty() { none() } else { details::scope(&d.cgroup).to_string() }),
+        (trk!("Priority"), format!("{} (nice {})", tr(level), d.nice)),
     ];
     if let Some((n, mem)) = p.group {
-        rows.insert(0, ("App", format!("{n} processes · {} in all", format::mem(mem))));
+        rows.insert(0, (trk!("App"), fill(&trn("{n} process · {total} in all|{n} processes · {total} in all", n as u64), &[("total", &format::mem(mem))])));
     }
     rows
 }
@@ -205,9 +213,9 @@ pub fn properties<'a>(t: &Tokens, p: &Props, now: Instant, window_radius: f32) -
     .align_y(Alignment::Center);
     let mut grid = Column::new().spacing(8);
     for (label, value) in property_rows(p, now_secs) {
-        let mono = matches!(label, "Executable" | "Command line" | "App scope");
+        let mono = MONO_ROWS.contains(&label);
         let v = text(value).size(if mono { 12 } else { 13 }).color(t.ink).font(if mono { parts::mono() } else { fonts::SANS });
-        grid = grid.push(row![text(label).size(13).color(t.muted).width(110), v.width(Length::Fill)].spacing(12));
+        grid = grid.push(row![text(tr(label)).size(13).color(t.muted).width(110), v.width(Length::Fill)].spacing(12));
     }
     let line = t.white(0.06);
     let rule = || {
@@ -224,7 +232,7 @@ pub fn properties<'a>(t: &Tokens, p: &Props, now: Instant, window_radius: f32) -
             let toggle = button(
                 row![
                     parts::icon(if p.show_env { glyphs::CHEVRON_DOWN } else { glyphs::CHEVRON_RIGHT }, 14.0, 1.7, muted),
-                    text(format!("Environment ({} variables)", env.len())).size(13).color(t.ink),
+                    text(trn("Environment ({n} variable)|Environment ({n} variables)", env.len() as u64)).size(13).color(t.ink),
                 ]
                 .spacing(8)
                 .align_y(Alignment::Center),
@@ -259,9 +267,9 @@ pub fn properties<'a>(t: &Tokens, p: &Props, now: Instant, window_radius: f32) -
                 );
             }
         }
-        None => body = body.push(text("Environment: not readable (another user's process)").size(SMALL).color(t.muted)),
+        None => body = body.push(text(tr("Environment: not readable (another user's process)")).size(SMALL).color(t.muted)),
     }
-    body = body.push(row![Space::new().width(Length::Fill), cancel(t, "Close", Msg::CloseProps)]);
+    body = body.push(row![Space::new().width(Length::Fill), cancel(t, tr("Close"), Msg::CloseProps)]);
     frame(t, body, 560.0, p.opened, now, window_radius)
 }
 

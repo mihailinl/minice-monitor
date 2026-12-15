@@ -17,6 +17,7 @@ mod processes;
 mod services;
 mod swap;
 
+use crate::lang::{tr, trf, trk};
 use crate::data::apps::{App, Key};
 use crate::data::kill::{self, Target};
 use crate::data::sampler::{self, BACKGROUND, DEMAND, Demand, Snapshot};
@@ -56,10 +57,10 @@ impl Tab {
 
     pub fn label(self) -> &'static str {
         match self {
-            Tab::Overview => "Overview",
-            Tab::Processes => "Processes",
-            Tab::History => "History",
-            Tab::Services => "Services",
+            Tab::Overview => trk!("Overview"),
+            Tab::Processes => trk!("Processes"),
+            Tab::History => trk!("History"),
+            Tab::Services => trk!("Services"),
         }
     }
 
@@ -213,6 +214,8 @@ pub struct Monitor {
     pub(crate) services: Vec<crate::data::services::Service>,
     /// Why the list is empty or the last action failed.
     pub(crate) svc_error: Option<String>,
+    /// `svc_error` came from listing the services (the manager is unreachable): the next good list clears it.
+    svc_error_from_list: bool,
     pub(crate) svc_search: String,
     pub(crate) svc_selected: Option<String>,
     svc_menu: Option<services::SvcMenu>,
@@ -275,6 +278,7 @@ impl Monitor {
             swap: None,
             services: Vec::new(),
             svc_error: None,
+            svc_error_from_list: false,
             svc_search: String::new(),
             svc_selected: None,
             svc_menu: None,
@@ -292,7 +296,7 @@ impl Monitor {
     }
 
     pub fn title(&self) -> String {
-        "Monitor".into()
+        tr("Monitor").into()
     }
 
     /// Whether charts glide, bars ease and fans turn. Only while the window is
@@ -363,8 +367,8 @@ impl Monitor {
         // a stopped pump is an alarm: one notification per stop (fans::Fans::newly_stopped)
         for f in self.fans.newly_stopped(&s.fans) {
             crate::data::notify::critical(
-                format!("{} stopped", self.fans.name(f)),
-                "The liquid cooler's pump reads 0 RPM. The CPU will overheat without it: check the cooler.".into(),
+                trf("{name} stopped", &[("name", self.fans.name(f))]),
+                tr("The liquid cooler's pump reads 0 RPM. The CPU will overheat without it: check the cooler.").into(),
             );
         }
         self.snap = Some(s);
@@ -760,14 +764,19 @@ impl Monitor {
                     if let Some(list) = self.freeze.services(list) {
                         self.services = list;
                     }
-                    if self.svc_error.as_deref().is_some_and(|e| e.starts_with("The user service")) {
+                    if self.svc_error_from_list {
                         self.svc_error = None;
+                        self.svc_error_from_list = false;
                     }
                 }
-                Err(e) => self.svc_error = Some(e),
+                Err(e) => {
+                    self.svc_error = Some(e);
+                    self.svc_error_from_list = true;
+                }
             },
             Msg::SvcDone(err, list) => {
                 self.svc_error = err;
+                self.svc_error_from_list = false;
                 if let Ok(list) = list {
                     self.services = list;
                 }
@@ -968,9 +977,9 @@ fn service_feed() -> Subscription<Result<Vec<crate::data::services::Service>, St
                     let r = match &manager {
                         Some(m) => m.list().map_err(|e| {
                             manager = None;
-                            format!("The user service manager stopped answering ({e})")
+                            trf("The user service manager stopped answering ({error})", &[("error", &e.to_string())])
                         }),
-                        None => Err("The user service manager (systemd --user) is not reachable".into()),
+                        None => Err(tr("The user service manager (systemd --user) is not reachable").into()),
                     };
                     if tx.unbounded_send(r).is_err() {
                         return;
@@ -1005,7 +1014,7 @@ fn run_service_action(name: String, action: crate::data::services::Action) -> Ta
     off_thread(
         move || {
             crate::data::services::Manager::connect().map_err(|e| e.to_string()).map(|m| {
-                let err = m.act(&name, action).err().map(|e| format!("Could not {} {name}: {}", verb(action), short_error(&e)));
+                let err = m.act(&name, action).err().map(|e| trf(failed(action), &[("name", &name), ("error", &short_error(&e))]));
                 (err, m.list().map_err(|e| e.to_string()))
             })
         },
@@ -1016,14 +1025,15 @@ fn run_service_action(name: String, action: crate::data::services::Action) -> Ta
     )
 }
 
-fn verb(a: crate::data::services::Action) -> &'static str {
+/// The message for an action that failed, `{name}` and `{error}` to fill.
+fn failed(a: crate::data::services::Action) -> &'static str {
     use crate::data::services::Action;
     match a {
-        Action::Start => "start",
-        Action::Stop => "stop",
-        Action::Restart => "restart",
-        Action::Enable => "enable",
-        Action::Disable => "disable",
+        Action::Start => trk!("Could not start {name}: {error}"),
+        Action::Stop => trk!("Could not stop {name}: {error}"),
+        Action::Restart => trk!("Could not restart {name}: {error}"),
+        Action::Enable => trk!("Could not turn on {name} at login: {error}"),
+        Action::Disable => trk!("Could not turn off {name} at login: {error}"),
     }
 }
 

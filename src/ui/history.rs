@@ -1,5 +1,6 @@
 //! History: CPU, Memory, Network and Disk over the chosen range, ending at "now".
 
+use crate::lang::tr;
 use super::chart::{Chart, Fill, Line};
 use super::parts::{self, LABEL};
 use super::{Monitor, Msg};
@@ -36,18 +37,18 @@ pub fn view(m: &Monitor) -> Element<'_, Msg> {
             });
         }
     } else {
-        cpu_specs.push(Spec { series: &m.hist.cpu, label: "Total".into(), now: format::pct(s.cpu.total), dashed: false });
+        cpu_specs.push(Spec { series: &m.hist.cpu, label: tr("Total").into(), now: format::pct(s.cpu.total), dashed: false });
     }
-    let cpu = card(m, t, "CPU", String::new(), cpu_specs, 1.0, ["100%".into(), "50%".into()]);
+    let cpu = card(m, t, tr("CPU"), String::new(), cpu_specs, 1.0, ["100%".into(), "50%".into()]);
 
     let total = s.mem.total as f32;
-    let gb = |b: f32| format!("{:.0} GB", b / (1u64 << 30) as f32);
+    let gb = |b: f32| format!("{:.0} {}", b / (1u64 << 30) as f32, format::unit(3));
     let mem = card(
         m,
         t,
-        "Memory",
+        tr("Memory"),
         String::new(),
-        vec![Spec { series: &m.hist.mem, label: "Used".into(), now: format::mem(s.mem.apps), dashed: false }],
+        vec![Spec { series: &m.hist.mem, label: tr("Used").into(), now: format::mem(s.mem.apps), dashed: false }],
         total,
         [gb(total), gb(total / 2.0)],
     );
@@ -59,11 +60,11 @@ pub fn view(m: &Monitor) -> Element<'_, Msg> {
     let net = card(
         m,
         t,
-        "Network",
+        tr("Network"),
         String::new(),
         vec![
-            Spec { series: &m.hist.rx, label: "Download".into(), now: format::rate_mb(s.net.rx_bps), dashed: false },
-            Spec { series: &m.hist.tx, label: "Upload".into(), now: format::rate_mb(s.net.tx_bps), dashed: true },
+            Spec { series: &m.hist.rx, label: tr("Download").into(), now: format::rate_mb(s.net.rx_bps), dashed: false },
+            Spec { series: &m.hist.tx, label: tr("Upload").into(), now: format::rate_mb(s.net.tx_bps), dashed: true },
         ],
         max as f32,
         [axis_rate(max), axis_rate(max / 2.0)],
@@ -73,11 +74,11 @@ pub fn view(m: &Monitor) -> Element<'_, Msg> {
     let disk = card(
         m,
         t,
-        "Disk",
+        tr("Disk"),
         per_disk(&s.disk.disks),
         vec![
-            Spec { series: &m.hist.disk_read, label: "Read".into(), now: format::rate_mb(s.disk.read_bps), dashed: false },
-            Spec { series: &m.hist.disk_write, label: "Write".into(), now: format::rate_mb(s.disk.write_bps), dashed: true },
+            Spec { series: &m.hist.disk_read, label: tr("Read").into(), now: format::rate_mb(s.disk.read_bps), dashed: false },
+            Spec { series: &m.hist.disk_write, label: tr("Write").into(), now: format::rate_mb(s.disk.write_bps), dashed: true },
         ],
         max as f32,
         [axis_rate(max), axis_rate(max / 2.0)],
@@ -99,11 +100,11 @@ pub fn per_disk(disks: &[crate::data::disk::DiskRate]) -> String {
 /// Axis labels for rates: "10 MB/s", "5 MB/s", "500 KB/s".
 fn axis_rate(v: f64) -> String {
     const MB: f64 = 1024.0 * 1024.0;
-    if v >= MB { format!("{} MB/s", trim(v / MB)) } else { format!("{} KB/s", trim(v / 1024.0)) }
+    if v >= MB { format!("{} {}", trim(v / MB), format::per_second(2)) } else { format!("{} {}", trim(v / 1024.0), format::per_second(1)) }
 }
 
 fn trim(v: f64) -> String {
-    if (v - v.round()).abs() < 0.05 { format!("{:.0}", v.round()) } else { format!("{v:.1}") }
+    if (v - v.round()).abs() < 0.05 { format!("{:.0}", v.round()) } else { crate::lang::decimal(format!("{v:.1}")) }
 }
 
 /// A chart card: title (and a muted `note` beside it), legend with the
@@ -165,7 +166,7 @@ fn card<'a>(
     .height(Length::Fill);
     let plot = column![
         canvas(chart).width(Length::Fill).height(Length::Fill),
-        row![small(m.range.ago().into()), Space::new().width(Length::Fill), small("now".into())]
+        row![small(m.range.ago().into()), Space::new().width(Length::Fill), small(tr("now").into())]
     ]
     .spacing(4)
     .width(Length::Fill)

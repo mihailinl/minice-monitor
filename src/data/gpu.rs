@@ -1,6 +1,7 @@
 //! Graphics cards through DRM sysfs and their hwmon. A card that reports no
 //! load and no memory is left out, so the UI hides it instead of showing zeros.
 
+use crate::lang::tr;
 use super::{Root, text};
 use std::path::{Path, PathBuf};
 
@@ -126,7 +127,7 @@ fn vendor_name(v: u16) -> &'static str {
         0x1002 => "AMD Radeon",
         0x10de => "NVIDIA",
         0x8086 => "Intel Graphics",
-        _ => "Graphics",
+        _ => tr("Graphics"),
     }
 }
 

@@ -12,7 +12,8 @@
   empty headers) · `notify` (org.freedesktop.Notifications) · `swapctl` (per-app MemorySwapMax/MemoryLow via systemctl --user, own prefix
   drop-in `50-minice-monitor.conf` with HEADER line, memory.reclaim, /proc/swaps) · `services` (systemd --user over D-Bus: session bus, else $XDG_RUNTIME_DIR/bus;
   NOT the private socket: zbus 5.19 panics on it) · `sampler` (snapshot per tick on a thread; `DEMAND`, `BACKGROUND`).
-- `history.rs` — 30 min ring buffers + chart bucketing. `format.rs` — number formatting.
+- `history.rs` — 30 min ring buffers + chart bucketing. `format.rs` — number formatting (КБ/МБ/ГБ, decimal comma, ч/мин/с
+  and "9 дек" in Russian). `lang.rs` — Russian (below).
 - `config.rs` — `~/.config/minice-monitor/settings.conf` (key = value; `columns = cpu,memory,…`).
 - `ui/` — iced 0.14 on minice-glass: `mod` (state, update, subscriptions, frame rate, service feed/actions, `off_thread`),
   `overview`, `fans` (Cooling card, fan/pump pictures, CPU/GPU cooling lines, menu, Rename dialog, pump alarm), `processes` (table, tree), `columns` (Col, Columns set, widths, Cells = one row's values + sort),
@@ -151,6 +152,17 @@
   screen land 2 and 3 refreshes apart (the judder this round removes). Halving to 130 Hz in step with the screen needs
   presentation feedback (wp_presentation) that winit does not give. What is left of a frame: wgpu command encoding
   (~25 %), fan blade tessellation (~12 %), text prepare (~10 %), view + layout (~8 %).
+
+## Russian (2026-12-14, owner: "if the system language is Russian, Russian; if English, English")
+- Language: glass `i18n::lang()` (`MINICE_LANG`, the first entry of `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`).
+- `src/lang.rs`: `tr("Stop")`, `trf("End {name}?", ..)`, `trn("{n} service|{n} services", n)` (Russian `one|few|many`),
+  `plural_form` (a form with `{n}` still open, for a grouped number), `trk!` for keys in `const` tables (priority
+  levels, Protect sizes, tab names, property rows). `RU`: 224 entries. Tab labels stay English keys: `--tab` and the
+  single-instance `Show` call parse them; they are translated where drawn (`parts::tabs`).
+- Tests (`lang::tests`, glass `i18n::audit::Check`): keys without Russian, unused entries, slots/plural forms, English
+  literals outside the table (`ALLOWED` says why each exception is not UI). `format::tests::russian`.
+- Shots: `MINICE_VPLASMA_LANG=ru_RU ~/dev/minice-desktop/tools/vplasma.sh start SESSION`, then the run.sh / vinput
+  steps above; `MINICE_LANG=en` for English.
 
 ## Notes
 - Kit requests filed in ~/dev/minice-glass/REQUESTS.md (damage cost, image tile, glass-watch wakeups, blur-before-resize).

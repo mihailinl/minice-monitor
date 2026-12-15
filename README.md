@@ -38,6 +38,8 @@ colours follow your desktop's colour scheme and accent as they change.
 - **Services**: your user's systemd services (`systemctl --user`): what runs, what starts
   at login, how much memory each uses. Right-click to start, stop, restart, or switch
   starting at login.
+- **English or Russian**, following the system language (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`,
+  `LANG`; `MINICE_LANG=en|ru` overrides): КБ/МБ/ГБ, a decimal comma, Russian plurals and dates.
 
 | Processes | History |
 |---|---|
@@ -109,7 +111,8 @@ prints the cost of sampling.
 | Path | What |
 |---|---|
 | `src/data/` | Reading the system, with no UI: `cpu`, `mem`, `gpu`, `net`, `procs`, `apps` (grouping, process trees), `desktop` (names, icons), `kill` (End task, suspend), `priority`, `details` (Properties), `reveal` (open the folder), `disk`, `services` (systemd user services), `swapctl` (memory and swap per app), `sampler`. Every reader takes a `Root`, so tests run on fixture trees. |
-| `src/history.rs`, `src/format.rs` | 30 minutes of samples; how numbers read. |
+| `src/history.rs`, `src/format.rs` | 30 minutes of samples; how numbers read (in either language). |
+| `src/lang.rs` | What Monitor says: `tr`, `trf`, `trn`, `trk!`, `plural_form` and the English→Russian table; its tests fail on a key without Russian or English text left outside the table. |
 | `src/single.rs` | One window per session (D-Bus name `org.minice.Monitor`). |
 | `src/ui/` | The window: `overview`, `processes`, `history`, `services`, `columns` (the table's columns and picker), `freeze` (Ctrl pause), `menu` (right-click menus), `dialog` (End task, Properties, Stop), `swap` (Memory & swap), gliding `chart`, `bars`, `card`, `activate` (raising the window). |
 

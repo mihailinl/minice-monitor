@@ -1,5 +1,6 @@
 //! Small pieces every tab uses: the tab capsule, cards, tiles, plates.
 
+use crate::lang::tr;
 use super::{Msg, Tab};
 use iced::widget::{Space, button, container, row, text};
 use iced::{Alignment, Background, Border, Color, Element, Font, Length, Shadow, Vector};
@@ -61,7 +62,7 @@ pub fn segmented<'a, T: Copy + PartialEq + 'a>(
 }
 
 pub fn tabs<'a>(t: &Tokens, tab: Tab) -> Element<'a, Msg> {
-    let items: Vec<(Tab, &'static str)> = Tab::ALL.iter().map(|t| (*t, t.label())).collect();
+    let items: Vec<(Tab, &'static str)> = Tab::ALL.iter().map(|t| (*t, tr(t.label()))).collect();
     row![Space::new().width(4), segmented(t, &items, tab, 14.0, 14.0, Msg::Tab)].into()
 }
 
@@ -267,7 +268,7 @@ pub fn scroll_style(th: &iced::Theme, st: iced::widget::scrollable::Status) -> i
 /// The status line's "Paused" pill while Ctrl holds a list still.
 pub fn paused<'a>(t: &Tokens) -> Element<'a, Msg> {
     let (bg, fg) = (t.accent_at(0.22), t.ink);
-    container(text("Paused").size(11).font(fonts::MEDIUM).color(fg))
+    container(text(tr("Paused")).size(11).font(fonts::MEDIUM).color(fg))
         .padding([2, 8])
         .style(move |_| container::Style {
             background: Some(bg.into()),
